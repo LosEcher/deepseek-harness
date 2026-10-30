@@ -1,9 +1,9 @@
 /** Keyless app/Loader fixture with real inbox persistence, task storage, and model-request assembly. */
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { boot, resolveConfigPath } from '@deepseek-ai/dsh-app-boot'
+import { boot } from '@deepseek-ai/dsh-app-boot'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { scheduleDomain, type ScheduleCatalogEntry, type ScheduleDeliveryReceipt } from '@deepseek-ai/dsh-schedule'
@@ -13,7 +13,7 @@ import type {} from './world.ts'
 
 const configPath = process.argv[2]
 assert.ok(configPath, 'source composition requires its Loader config')
-const ctx = await boot('source-composition', resolveConfigPath(configPath, undefined))
+const ctx = await boot('source-composition', resolve(configPath))
 const delivered: { task: ScheduleCatalogEntry; receipt: ScheduleDeliveryReceipt; text: string }[] = []
 try {
   const world = ctx.get('sourceComposition')

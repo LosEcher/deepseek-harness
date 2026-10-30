@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { glob, writeFile } from 'node:fs/promises'
 import { Fiber } from '@deepseek-ai/cordis'
-import { boot, resolveConfigPath } from '@deepseek-ai/dsh-app-boot'
+import { resolve } from 'node:path'
+import { boot } from '@deepseek-ai/dsh-app-boot'
 import { LlmAdapter, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import ScheduleService, { scheduleDomain, type AutomationCandidate } from '@deepseek-ai/dsh-schedule'
 import { SessionLogOffset } from '@deepseek-ai/dsh-session'
@@ -58,7 +59,7 @@ assert.ok(mode === 'src' || mode === 'lib')
 assert.equal(process.execArgv.includes('--import'), mode === 'src')
 const scheduleModule = import.meta.resolve('@deepseek-ai/dsh-schedule')
 assert.ok(new URL(scheduleModule).pathname.includes(mode === 'lib' ? '/lib/' : '/src/'))
-const ctx = await boot('source-controller-lifecycle', resolveConfigPath(configPath, undefined))
+const ctx = await boot('source-controller-lifecycle', resolve(configPath))
 let work: Promise<object> | undefined
 let closing: Promise<void> | undefined
 ctx.effect(() => async () => { await work })
