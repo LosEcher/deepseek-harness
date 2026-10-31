@@ -485,6 +485,30 @@ describe('connection node half', () => {
     expect(routes).toHaveLength(0)
   })
 
+  it('registers a dedicated RPC channel from a consumer plugin', async () => {
+    const ctx = new Context()
+    const routes: WebRoute[] = []
+    provideBrowserCredentials(ctx)
+    const webServer = ctx.plugin((providerCtx) => {
+      providerCtx.provide('webServer', fakeHttpServer(routes, []) as WebServer)
+    })
+    await webServer.await()
+    const connection = ctx.plugin({ inject: [...inject], apply })
+    await connection.await()
+    const consumer = ctx.plugin({
+      inject: ['webServer', 'connection'],
+      apply: (consumerCtx: Context) => {
+        consumerCtx.effect(() => consumerCtx.connection.rpc.handle('/rpc', async () => ({ ok: true, value: null })))
+      },
+    })
+    await consumer.await()
+    expect(routes.some(route => route.path === '/rpc')).toBe(true)
+    await consumer.dispose()
+    expect(routes.some(route => route.path === '/rpc')).toBe(false)
+    await connection.dispose()
+    await webServer.dispose()
+  })
+
   it('dispatches claimed /api endpoints and withdraws the claim', async () => {
     const ctx = new Context()
     const routes: WebRoute[] = []
