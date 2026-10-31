@@ -202,11 +202,9 @@ export class HostConnectionService extends Service implements HostConnectionHand
         await bridge(req, res, fetchHandler, peer)
       },
     }
-    return owner.effect(() => {
-      const webServer = owner.get('webServer')
-      if (webServer === undefined) throw new Error('connection: RPC channels require a WebServer')
-      return webServer.register(route)
-    }, `client-connection: ${channel} rpc channel`)
+    const webServer = this.owner.get('webServer')
+    if (webServer === undefined) throw new Error('connection: RPC channels require a WebServer')
+    return owner.effect(() => webServer.register(route), `client-connection: ${channel} rpc channel`)
   }
 
   private registerInterceptor(
