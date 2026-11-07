@@ -11,6 +11,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
+import { sessionSupersededError } from './handoff.ts'
 import type {} from '@deepseek-ai/dsh-typert-registry'
 
 /** Cold Session identity absent from persistence. */
@@ -83,7 +84,9 @@ interface ApiSessionComposition {
 }
 
 /** Failures produced while resolving one ordinary Session identity to its live Agent. */
-export type ApiSessionAgentError = RemoteError<'session/not-found' | 'session/agent-busy' | 'session/writer-held' | 'gateway/internal'>
+export type ApiSessionAgentError = RemoteError<
+  'session/not-found' | 'session/agent-busy' | 'session/writer-held' | 'session/superseded' | 'gateway/internal'
+>
 
 /** Result of resolving one ordinary Session identity to its live Agent. */
 export type ApiSessionAgentResult =
@@ -127,6 +130,8 @@ export class ApiSessionAgentController {
   private readonly resumes = new Map<SessionId, Promise<Agent>>()
   private readonly claims = new Map<SessionId, Promise<void>>()
   private readonly imageAdmissionChains = new WeakMap<Agent, Promise<void>>()
+  /** Retirement lookup installed by the Session handoff ledger; absent without that capability. */
+  private supersedeLookup: ((sessionId: SessionId) => Promise<SessionId | undefined>) | undefined
 
   /** @param ctx - Host context carrying Agent, model, persistence, and Typert services. */
   constructor(private readonly ctx: Context) {}
@@ -154,6 +159,15 @@ export class ApiSessionAgentController {
   }
 
   /**
+   * Install the retirement lookup that makes a handed-off source Session refuse
+   * every activation. The ledger owns the answer; this controller only asks it.
+   * @param lookup - reads the successor recorded for a retired source Session.
+   */
+  setSupersedeLookup(lookup: (sessionId: SessionId) => Promise<SessionId | undefined>): void {
+    this.supersedeLookup = lookup
+  }
+
+  /**
    * Resolve or resume one ordinary Session, deduplicating concurrent resumes.
    * @param sessionId - ordinary Session identity.
    * @returns the live Agent or a stable Session-domain failure.
@@ -175,6 +189,10 @@ export class ApiSessionAgentController {
     sessionId: SessionId,
     observation?: SessionObservation,
   ): Promise<ApiSessionAgentResult> {
+    // A retired source Session is readable but starts no work: the successor owns
+    // its prompts, background wakeups, and cold promotion from here on.
+    const successor = await this.supersedeLookup?.(sessionId)
+    if (successor !== undefined) return { error: sessionSupersededError(sessionId, successor) }
     const live = this.liveAgent(sessionId)
     if (live !== undefined) return live
     const attached = this.ctx.sessions.get(sessionId)

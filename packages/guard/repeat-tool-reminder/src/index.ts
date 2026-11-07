@@ -61,7 +61,7 @@ export const Config: z<Config> = z.object({
  * this guard injects — the label is load-bearing (an unlabeled context would
  * render as a user prompt in derived history).
  */
-const REMINDER_SOURCE: MessageSource = { kind: 'repeat-tool-reminder' }
+const REMINDER_SOURCE = { kind: 'repeat-tool-reminder' } as const satisfies MessageSource
 
 /**
  * The gentle first-threshold reminder. Keyed to `thresholds[0]`, not a literal

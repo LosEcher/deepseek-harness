@@ -957,6 +957,32 @@ workspaceDesktop(): { name: string; available: boolean; fileManager: 'finder' | 
 @Remote('fork') async fork(request: SessionForkRequest): Promise<SessionForkValue>
 
 /**
+ * Prepare one host Session handoff: admit a bounded body into a new successor
+ * Session whose only inherited context is that body, and record the attempt.
+ * The source keeps its work until {@link commitHandoff} proves the successor's
+ * first model request carried the body.
+ * @param request - source cut, admitted body, and successor configuration.
+ * @returns the prepared handoff, successor identity, and admitted input position.
+ */
+@Remote('prepareHandoff') prepareHandoff(request: SessionHandoffRequest): Promise<SessionHandoffValue>
+
+/**
+ * Retire the source Session of a prepared handoff once the successor's first
+ * model request is observed to carry the admitted body. Without that evidence
+ * the call reports the handoff as unverified instead of committing it.
+ * @param request - handoff identity and the source cut the caller expects.
+ * @returns the committed phase and the surviving successor identity.
+ */
+@Remote('commitHandoff') commitHandoff(request: SessionHandoffCommitRequest): Promise<SessionHandoffCommitValue>
+
+/**
+ * Read one recorded handoff phase by handoff id or request id.
+ * @param request - handoff identity or the request id that admitted it.
+ * @returns the recorded phase, identities, and any recorded failure.
+ */
+@Remote('handoffStatus') handoffStatus(request: SessionHandoffStatusRequest): Promise<SessionHandoffStatusValue>
+
+/**
  * Admit one prompt after explicitly resuming its Session.
  * @param request - Session identity, prompt content, source metadata, and delivery mode.
  * @param signal - caller cancellation before prompt admission begins.

@@ -81,6 +81,8 @@ session.deriveMessages()         // the derived model history
 
 `ctx.sessions.fork(source, boundary?, childSessionId?)` 从实时源会话复制包含切点的精确事件前缀（默认：最后一个事件）。`dsh-session/fork` 的 `buildForkSeed` 在复制事件之后放置继承标记，仅为开放步骤补缺失的错误工具结果，并以 `forked` 原因关闭步骤和轮次。已关闭的步骤与轮次保持原样，包括历史缺失结果。标记和结束事件属于子会话；`inheritedEventCount` 只统计复制的前缀。
 
+同一模块的 `buildHandoffSeed` 不复制任何源事件：它产出一条模型可见的 `user/message`，承载宿主提供的接力正文及其来源——`session-handoff` 消息来源标明源会话、所覆盖的源事件序号与正文的 SHA-256 摘要——随后是继承标记。`renderHandoffContent` 生成种子与任何校验方共同比对的精确文本，因此携带该接力的模型请求与记录的正文按字节一致。接力种子的继承计数为 1：只有那条消息，标记属于子会话。
+
 逻辑 `SessionHeader.isSeeded` 字段报告是否存在 fork 历史，而不公开位置整数。`Session.inheritedEventCount` 保留经过校验的精确 `SessionLogOffset`；`ownEvents()` 返回从该切点开始的事件，`isOwnSeq(seq)` 只接受已存在且由子会话拥有的位置。底层带 seed 构造必须显式提供 `seed` 与 `inheritedEventCount`，因为构造 seed 可以在继承前缀之后包含子会话自有的设置事件。
 
 ### 刷新持久状态

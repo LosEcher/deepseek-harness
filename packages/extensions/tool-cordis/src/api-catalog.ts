@@ -2749,6 +2749,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the new Session identity.',
       },
       {
+        signature: '@Remote(\'prepareHandoff\') prepareHandoff(request: SessionHandoffRequest): Promise<SessionHandoffValue>',
+        description: 'Prepare one host Session handoff: admit a bounded body into a new successor Session whose only inherited context is that body, and record the attempt. The source keeps its work until commitHandoff proves the successor\'s first model request carried the body.',
+        parameters: [{ name: 'request', description: 'source cut, admitted body, and successor configuration.' }],
+        returns: 'the prepared handoff, successor identity, and admitted input position.',
+      },
+      {
+        signature: '@Remote(\'commitHandoff\') commitHandoff(request: SessionHandoffCommitRequest): Promise<SessionHandoffCommitValue>',
+        description: 'Retire the source Session of a prepared handoff once the successor\'s first model request is observed to carry the admitted body. Without that evidence the call reports the handoff as unverified instead of committing it.',
+        parameters: [{ name: 'request', description: 'handoff identity and the source cut the caller expects.' }],
+        returns: 'the committed phase and the surviving successor identity.',
+      },
+      {
+        signature: '@Remote(\'handoffStatus\') handoffStatus(request: SessionHandoffStatusRequest): Promise<SessionHandoffStatusValue>',
+        description: 'Read one recorded handoff phase by handoff id or request id.',
+        parameters: [{ name: 'request', description: 'handoff identity or the request id that admitted it.' }],
+        returns: 'the recorded phase, identities, and any recorded failure.',
+      },
+      {
         signature: '@Remote(\'prompt\') async prompt(request: SessionPromptRequest, signal: AbortSignal): Promise<SessionPromptValue>',
         description: 'Admit one prompt after explicitly resuming its Session.',
         parameters: [{ name: 'request', description: 'Session identity, prompt content, source metadata, and delivery mode.' }, { name: 'signal', description: 'caller cancellation before prompt admission begins.' }],
@@ -5565,7 +5583,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ApiSessionAgentError',
-    declaration: 'export type ApiSessionAgentError = RemoteError<\'session/not-found\' | \'session/agent-busy\' | \'session/writer-held\' | \'gateway/internal\'>;',
+    declaration: 'export type ApiSessionAgentError = RemoteError<\'session/not-found\' | \'session/agent-busy\' | \'session/writer-held\' | \'session/superseded\' | \'gateway/internal\'>;',
   },
   {
     name: 'ApiSessionAgentResult',
@@ -8410,6 +8428,42 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionHandleReadResult',
     declaration: 'export interface SessionHandleReadResult {\n    readonly eventState: SessionSeedEventState;\n    readonly events: readonly SessionEvent[];\n}',
+  },
+  {
+    name: 'SessionHandoffBody',
+    declaration: 'export interface SessionHandoffBody {\n    readonly content: string;\n    readonly sha256: string;\n    readonly evidenceRefs: readonly string[];\n}',
+  },
+  {
+    name: 'SessionHandoffCommitRequest',
+    declaration: 'export interface SessionHandoffCommitRequest {\n    readonly handoffId: string;\n    readonly expectedSourceThroughSeq: number;\n}',
+  },
+  {
+    name: 'SessionHandoffCommitValue',
+    declaration: 'export interface SessionHandoffCommitValue {\n    readonly phase: \'committed\';\n    readonly successorSessionId: SessionId;\n}',
+  },
+  {
+    name: 'SessionHandoffPhase',
+    declaration: 'export type SessionHandoffPhase = \'preparing\' | \'prepared\' | \'committed\' | \'failed\';',
+  },
+  {
+    name: 'SessionHandoffRequest',
+    declaration: 'export interface SessionHandoffRequest {\n    readonly requestId: string;\n    readonly sourceSessionId: SessionId;\n    readonly expectedThroughSeq: number;\n    readonly handoff: SessionHandoffBody;\n    readonly target: SessionHandoffTarget;\n}',
+  },
+  {
+    name: 'SessionHandoffStatusRequest',
+    declaration: 'export interface SessionHandoffStatusRequest {\n    readonly handoffId?: string;\n    readonly requestId?: string;\n}',
+  },
+  {
+    name: 'SessionHandoffStatusValue',
+    declaration: 'export interface SessionHandoffStatusValue {\n    readonly handoffId: string;\n    readonly phase: SessionHandoffPhase;\n    readonly sourceSessionId: SessionId;\n    readonly sourceThroughSeq: number;\n    readonly targetSessionId: SessionId | null;\n    readonly targetInputSeq: number | null;\n    readonly admittedContentHash: string;\n    readonly requestEvidence?: {\n        readonly observedAt: number;\n        readonly matched: boolean;\n    };\n    readonly failure?: {\n        readonly code: string;\n        readonly message: string;\n    };\n}',
+  },
+  {
+    name: 'SessionHandoffTarget',
+    declaration: 'export interface SessionHandoffTarget {\n    readonly workspaceId?: WorkspaceId;\n    readonly agentPreset?: string;\n    readonly provider: string;\n    readonly model: string;\n}',
+  },
+  {
+    name: 'SessionHandoffValue',
+    declaration: 'export interface SessionHandoffValue {\n    readonly handoffId: string;\n    readonly targetSessionId: SessionId;\n    readonly sourceThroughSeq: number;\n    readonly admittedContentHash: string;\n    readonly targetInputSeq: number;\n    readonly phase: \'prepared\' | \'committed\';\n}',
   },
   {
     name: 'SessionHeader',

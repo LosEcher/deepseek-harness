@@ -81,6 +81,8 @@ The [experimental persistence catalog](../../../docs/experimental-persistence-ca
 
 `ctx.sessions.fork(source, boundary?, childSessionId?)` copies an exact inclusive event prefix (default: the last event) from a live source. `buildForkSeed` in `dsh-session/fork` places an inherited marker after the copied events, adds missing error tool results only for the open step, and closes that step and turn with a `forked` reason. Closed steps and turns remain unchanged, including historical missing results. The marker and closers belong to the child; `inheritedEventCount` counts only the copied prefix.
 
+`buildHandoffSeed` in the same module copies no source event: it emits one model-visible `user/message` carrying a host-supplied handoff body together with a `session-handoff` message source naming the source Session, the covered source event seq, and the body's SHA-256 digest, followed by the inherited marker. `renderHandoffContent` produces the exact text the seed and any verifier compare, so a model request that carried the handoff compares byte-for-byte with the recorded body. A handoff seed's inherited count is 1: the message alone, with the marker child-owned.
+
 The logical `SessionHeader.isSeeded` field reports whether fork history exists without exposing a positional integer. `Session.inheritedEventCount` retains the exact checked `SessionLogOffset`; `ownEvents()` returns events at and after that cut, and `isOwnSeq(seq)` accepts only an existing child-owned position. A low-level seeded constructor must supply an explicit `seed` and `inheritedEventCount` because the constructor seed can contain child-owned setup events after the inherited prefix.
 
 ### Flush durable state

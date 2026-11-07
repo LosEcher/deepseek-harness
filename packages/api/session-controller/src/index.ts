@@ -21,6 +21,7 @@ import {
   type ApiSessionAgentResult,
 } from './agent.ts'
 import { SessionCommandController, hasPromptContent } from './commands.ts'
+import { SessionHandoffController } from './handoff.ts'
 import { SessionControlController } from './control.ts'
 import { HistoryController } from './history/controller.ts'
 import { StateController } from './state/controller.ts'
@@ -46,6 +47,12 @@ import type {
   SessionFollowRequest,
   SessionForkRequest,
   SessionForkValue,
+  SessionHandoffCommitRequest,
+  SessionHandoffCommitValue,
+  SessionHandoffRequest,
+  SessionHandoffStatusRequest,
+  SessionHandoffStatusValue,
+  SessionHandoffValue,
   SessionListRequest,
   SessionListValue,
   SessionOpenWorkspacePathRequest,
@@ -160,6 +167,7 @@ export class SessionController extends TypertRemoteService {
 
   private agents!: ApiSessionAgentController
   private commands!: SessionCommandController
+  private handoff!: SessionHandoffController
   private controlState!: SessionControlController
   private listState!: ApiSessionList
   private readonly openPath: (path: string, signal: AbortSignal) => Promise<void>
@@ -191,6 +199,12 @@ export class SessionController extends TypertRemoteService {
     ctx.typert.resources.register('session', { resolve: resolveSessionResource })
     this.agents = new ApiSessionAgentController(ctx)
     this.agents.initialize()
+    // A retired source Session keeps readable history but admits no new work:
+    // every activation path (client prompt, schedule wakeup, cold promotion)
+    // first resolves its Agent, so the successor identity reaches all of them.
+    this.handoff = new SessionHandoffController(ctx, this.agents, process.cwd())
+    this.agents.setSupersedeLookup(sessionId => this.handoff.supersededBy(sessionId))
+    ctx.effect(() => () => this.handoff.close(), 'session-controller: session handoff ledger')
     this.commands = new SessionCommandController(ctx, this.agents, process.cwd())
     ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
       const result = await this.agents.resolveAgent(sessionId)
@@ -453,6 +467,41 @@ export class SessionController extends TypertRemoteService {
       }
     }
     return this.commands.fork(request)
+  }
+
+  /**
+   * Prepare one host Session handoff: admit a bounded body into a new successor
+   * Session whose only inherited context is that body, and record the attempt.
+   * The source keeps its work until {@link commitHandoff} proves the successor's
+   * first model request carried the body.
+   * @param request - source cut, admitted body, and successor configuration.
+   * @returns the prepared handoff, successor identity, and admitted input position.
+   */
+  @Remote('prepareHandoff')
+  prepareHandoff(request: SessionHandoffRequest): Promise<SessionHandoffValue> {
+    return this.handoff.prepare(request)
+  }
+
+  /**
+   * Retire the source Session of a prepared handoff once the successor's first
+   * model request is observed to carry the admitted body. Without that evidence
+   * the call reports the handoff as unverified instead of committing it.
+   * @param request - handoff identity and the source cut the caller expects.
+   * @returns the committed phase and the surviving successor identity.
+   */
+  @Remote('commitHandoff')
+  commitHandoff(request: SessionHandoffCommitRequest): Promise<SessionHandoffCommitValue> {
+    return this.handoff.commit(request)
+  }
+
+  /**
+   * Read one recorded handoff phase by handoff id or request id.
+   * @param request - handoff identity or the request id that admitted it.
+   * @returns the recorded phase, identities, and any recorded failure.
+   */
+  @Remote('handoffStatus')
+  handoffStatus(request: SessionHandoffStatusRequest): Promise<SessionHandoffStatusValue> {
+    return this.handoff.status(request)
   }
 
   /**

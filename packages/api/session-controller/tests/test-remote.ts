@@ -44,6 +44,12 @@ import type {
   SessionCreateValue,
   SessionForkRequest,
   SessionForkValue,
+  SessionHandoffCommitRequest,
+  SessionHandoffCommitValue,
+  SessionHandoffRequest,
+  SessionHandoffStatusRequest,
+  SessionHandoffStatusValue,
+  SessionHandoffValue,
   SessionFollowFrame,
   SessionFollowRequest,
   SessionListRequest,
@@ -80,6 +86,9 @@ export interface TestSessionRemote {
   modelCatalog(): Promise<RemoteResult<ModelCatalog>>
   rename(request: SessionRenameRequest): Promise<RemoteResult<SessionRenameValue>>
   fork(request: SessionForkRequest): Promise<RemoteResult<SessionForkValue>>
+  prepareHandoff(request: SessionHandoffRequest): Promise<RemoteResult<SessionHandoffValue>>
+  commitHandoff(request: SessionHandoffCommitRequest): Promise<RemoteResult<SessionHandoffCommitValue>>
+  handoffStatus(request: SessionHandoffStatusRequest): Promise<RemoteResult<SessionHandoffStatusValue>>
   prompt(request: SessionPromptRequest, signal?: AbortSignal): Promise<RemoteResult<SessionPromptValue>>
   attachment(request: SessionAttachmentRequest): Promise<RemoteResult<SessionAttachmentValue>>
   updateQueue(request: SessionUpdateQueueRequest): Promise<RemoteResult<SessionUpdateQueueValue>>
@@ -378,6 +387,9 @@ export async function createSessionTestRemote(
     modelCatalog: () => remoteResult(() => direct.modelCatalog()),
     rename: request => remoteResult(() => direct.rename(request)),
     fork: request => remoteResult(() => direct.fork(request)),
+    prepareHandoff: request => remoteResult(() => direct.prepareHandoff(request)),
+    commitHandoff: request => remoteResult(() => direct.commitHandoff(request)),
+    handoffStatus: request => remoteResult(() => direct.handoffStatus(request)),
     prompt: (request, signal = new AbortController().signal) => remoteResult(
       () => direct.prompt(request, signal),
       signal,

@@ -82,6 +82,11 @@ export const VIEWER_ENDPOINT_CLASSES = {
   // No reader role names these and no plugin offers them today, so the conservative class is
   // owner-only. A plugin that intends to expose one reclassifies it as 'plugin-offered', which still
   // only makes it eligible for the declaration path; the owner's per-share selection is the grant.
+  // A handoff retires a source Session for every later activation, so the share host
+  // performs handoffs and no served page reaches these endpoints.
+  'session/prepareHandoff': 'owner-only',
+  'session/commitHandoff': 'owner-only',
+  'session/handoffStatus': 'owner-only',
   'account/ackBonusNotified': 'owner-only', // owner account and sign-in; the served page never reads it
   'account/cancelSignIn': 'owner-only', // owner account and sign-in; the served page never reads it
   'account/getBalance': 'owner-only', // owner account and sign-in; the served page never reads it

@@ -15,6 +15,7 @@ Desktop analytics follows the [product collection policy](../../client/product-a
 ## Table of Contents
 
 - [Use this package](#use-this-package)
+- [Session handoff](#session-handoff)
 - [Client references](#client-references)
 - [Session media references](#session-media-references)
 - [Configuration](#configuration)
@@ -78,6 +79,21 @@ Queue edits replace pending content with non-empty text only.
 
 The controller composes `ArchivedSessionGate` through `ctx.plugin`: it loads once the Agent registry, Session store, and Workspace registry exist and unwinds with the controller. Its `agent/pre-step` listener rejects a step proposed for an archived Session or for a subagent descendant of one — read from the Session header's lineage fields, never a fork — so a late waking delivery ends its turn as `blocked` without a model request; unarchiving lifts the gate for the whole lineage. The work an archived Session still runs is reported and stopped by its owners through the Workspace registry's archive admission ([seam](../../workspace/workspace/README.md)): the running turn by the [Agent registry](../../core/agent/README.md), owned jobs by the [job registry seam](../../jobs/jobs/README.md), subagent descendants by the [Subagent](../../subagent/subagent/README.md) runtime, reminders by the [Schedule](../../schedule/schedule/README.md) plugin; this controller reports nothing itself.
 
+<a id="session-handoff"></a>
+## Session handoff
+
+`session.prepareHandoff`, `session.commitHandoff`, and `session.handoffStatus` move one bounded body of context from a source Session into a freshly created successor. They are the host primitive a dispatch layer cannot supply: creating a Session and prompting it proves neither that the successor carries the intended content nor that the source surrendered its work.
+
+`prepareHandoff({requestId, sourceSessionId, expectedThroughSeq, handoff: {content, sha256, evidenceRefs}, target: {workspaceId?, agentPreset?, provider, model}})` refuses a digest that does not identify `content` (`session/handoff-content-mismatch`), reports `session/handoff-busy` while the source holds an open turn — which also covers a pending approval, asked inside a turn — or a running Agent, and reports `session/handoff-conflict` when the source's last event seq differs from `expectedThroughSeq` in either direction. A source that moved on is never truncated silently: the caller re-finalizes it or prepares an incremental handoff. The response names the handoff, the successor, the covered source cut, the admitted digest, and the successor seq holding the input.
+
+An admitted handoff creates the successor with `isSeeded` and a two-event seed: one model-visible `user/message` carrying the rendered body with the source Session, covered event seq, and digest it records (`sourceSessionId`, `throughSeq`, `sha256`), then the inherited cut marker. No source event is copied, approvals do not travel, compaction is untouched, and the successor's tools, prompt sections, and permissions are composed from the explicit target configuration, so the handoff stays bounded no matter how large the source grew.
+
+The ledger is the `session_handoff` storage domain: `handoffs`, a `requests` index keyed by `requestId`, and `superseded` retirements. Repeating a request id returns the recorded successor and creates nothing; a recorded failure stays reportable through `handoffStatus` instead of being overwritten by a retry, and every phase survives a host restart.
+
+`commitHandoff({handoffId, expectedSourceThroughSeq})` requires the recorded source cut, a source that produced no event since, and model-request-side evidence: the first `llm/stream` request of the successor — an Agent-loop request identified by its Session — whose message list carries the rendered body. Missing evidence returns `session/handoff-unverified` with `NO_REQUEST_EVIDENCE`; a first request that lacks the body returns the same code with `REQUEST_WITHOUT_CONTENT`. Neither retires the source, so a dispatch ledger row can never stand in for the request itself. The check also re-reads the successor's recorded input at `targetInputSeq` and compares its source identity, covered seq, digest, and rendered text with the ledger, so a corrupted or truncated record cannot commit.
+
+A committed handoff records the successor in `superseded`. History stays readable through the cold read paths — list, history pages, and projections — while every path that would start work resolves the Agent first and meets `session/superseded` carrying `successorSessionId`: a client prompt, a schedule or goal wakeup, and a cold promotion all report the same stable failure. Navigation to the successor belongs to the caller.
+
 <a id="client-references"></a>
 ## Client references
 
@@ -123,6 +139,8 @@ No direct effect; model requests remain owned by the Agent and LLM packages.
 
 <a id="known-limitations-and-deferred-work"></a>
 
+- Request evidence for a handoff is process-local until the controller persists it beside the record: a host that restarts between the successor's first request and `commitHandoff` reports `NO_REQUEST_EVIDENCE` and cannot prove that handoff, so the caller prepares it again.
+- A retired source cannot be activated: opening its live conversation view resolves an Agent, which the retirement refuses. Its history stays readable through the list and history endpoints.
 - A single summary, the query provider's own enumeration, final sorting, and response serialization can exceed the list work-slice target; it is not a hard Host latency bound.
 - The image byte cap does not validate decoded dimensions or pixel count.
 - A failed follow resumption remains visible to the caller instead of retrying indefinitely.

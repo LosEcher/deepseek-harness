@@ -25,6 +25,7 @@
     "src/list.ts",
     "src/media-references.ts",
     "src/archived-session-gate.ts",
+    "src/handoff.ts",
     "src/skill-catalog.ts"
   ],
   "references": [
@@ -126,6 +127,9 @@
     },
     {
       "path": "../../session/working-directory"
+    },
+    {
+      "path": "../../storage/storage-domain"
     }
   ]
 }

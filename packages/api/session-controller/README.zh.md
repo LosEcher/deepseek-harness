@@ -15,6 +15,7 @@ kind: "package-reference"
 ## 目录
 
 - [使用本包](#use-this-package)
+- [会话接力](#session-handoff)
 - [Client 引用](#client-references)
 - [会话媒体引用](#session-media-references)
 - [配置](#configuration)
@@ -78,6 +79,21 @@ Client 的首次 `follow`、重连首屏与 `loadOlder()` 至少请求 50 条以
 
 本控制器通过 `ctx.plugin` 组合 `ArchivedSessionGate`：在 Agent 注册表、Session store 与 Workspace 注册表就绪后加载，随控制器一起释放。它的 `agent/pre-step` 监听器会拒绝为已归档会话或其子代理子孙——从 Session header 的血缘字段读出，从不包括 fork——提出的步骤，因此迟到的唤醒投递会让该回合以 `blocked` 收口而不发出模型请求；取消归档即为整条血缘解除门禁。已归档会话仍在跑的工作由各自的 owner 通过 Workspace 注册表的归档准入（[接缝](../../workspace/workspace/README.zh.md)）报告与停止：运行中的回合由 [Agent 注册表](../../core/agent/README.zh.md)负责，所属任务由[任务注册表接缝](../../jobs/jobs/README.zh.md)负责，子代理子孙由 [Subagent](../../subagent/subagent/README.zh.md) runtime 负责，提醒由 [Schedule](../../schedule/schedule/README.zh.md) 插件负责；本控制器自己不报告任何内容。
 
+<a id="session-handoff"></a>
+## 会话接力
+
+`session.prepareHandoff`、`session.commitHandoff` 与 `session.handoffStatus` 把一个有界的上下文正文从源会话搬进新创建的后继会话。这是派发层无法提供的能力：建一个会话并给它发提示词，既不能证明后继会话带着预期内容，也不能证明源会话交出了工作。
+
+`prepareHandoff({requestId, sourceSessionId, expectedThroughSeq, handoff: {content, sha256, evidenceRefs}, target: {workspaceId?, agentPreset?, provider, model}})` 会拒绝与 `content` 不符的摘要（`session/handoff-content-mismatch`）；源会话还有未结束的轮次——待审批也发生在轮次内，随之覆盖——或 Agent 仍在运行时报告 `session/handoff-busy`；源会话最后一个事件序号与 `expectedThroughSeq` 任一方向不同都报告 `session/handoff-conflict`。已经往前走的源会话不会被静默截断：调用方要么重新收尾，要么准备一个增量接力。响应给出接力标识、后继会话、所覆盖的源截点、已接收摘要，以及承载该输入的后继事件序号。
+
+接收成功后创建的后继会话带 `isSeeded` 和两个事件组成的种子：一条模型可见的 `user/message`，承载渲染后的正文与它的来源（`sourceSessionId`、`throughSeq`、`sha256`），然后是继承截点标记。源会话的事件一条都不复制，审批不搬迁，compaction 不受影响，后继会话的工具、提示词分区与权限都由显式目标配置重新组合，因此无论源会话长到多大，接力都是有界的。
+
+台账落在 `session_handoff` 存储域：`handoffs`、按 `requestId` 索引的 `requests`，以及 `superseded` 退休记录。重复同一个 request id 只返回已记录的后继会话，不会新建；已记录的失败通过 `handoffStatus` 如实报出，不会被重试覆盖；每个阶段都能跨宿主重启存活。
+
+`commitHandoff({handoffId, expectedSourceThroughSeq})` 要求源截点与记录一致、源会话此后没有新事件，并且拿到模型请求侧证据：后继会话的第一个 `llm/stream` 请求——按 Session 识别出的 Agent 循环请求——的消息列表确实带着渲染后的正文。拿不到证据返回 `session/handoff-unverified` 与 `NO_REQUEST_EVIDENCE`；首个请求不含正文则返回同一错误码与 `REQUEST_WITHOUT_CONTENT`。两种情况下源会话都不会被退休，派发台账行永远不能替代请求本身。该检查还会按 `targetInputSeq` 重读后继会话记录的输入，比对来源与渲染文本，因此被截断或篡改的记录无法完成提交。
+
+提交成功后，`superseded` 记录后继会话。历史通过冷读取路径保持可读——列表、历史分页与投影——而每一条会启动工作的路径都会先解析 Agent，并收到带 `successorSessionId` 的 `session/superseded`：新提示词、schedule 或 goal 唤醒、冷会话提升都报同一个稳定失败。导航到后继会话属于调用方。
+
 <a id="client-references"></a>
 ## Client 引用
 
@@ -123,6 +139,8 @@ Blockquote 作为普通 prompt 文本传递，不携带 quote 元数据。本地
 
 <a id="known-limitations-and-deferred-work"></a>
 
+- 接力的请求证据在控制器把它与记录一起持久化之前只存在于进程内：若宿主在后继会话首个请求之后、`commitHandoff` 之前重启，会返回 `NO_REQUEST_EVIDENCE`，无法证明这次接力，调用方需要重新准备。
+- 已退休的源会话无法被激活：打开其实时会话视图需要解析 Agent，而退休会拒绝该解析。它的历史仍可通过列表与历史端点读取。
 - 单个摘要、查询提供方自身的枚举、最终排序和响应序列化都可能超出列表时间片目标；它不是 Host 延迟的硬上限。
 - 图片字节上限不校验解码后的尺寸或像素数。
 - follow 恢复失败会对调用方可见，而不会无限重试。

@@ -204,6 +204,38 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'session/steer-unavailable': { readonly itemId: MessageId }
     'session/title-invalid': { readonly sessionId: SessionId }
     'session/fork-unavailable': { readonly sessionId: SessionId }
+    /** A retired source Session; the successor named here owns its work. */
+    'session/superseded': {
+      readonly sessionId: SessionId
+      readonly successorSessionId: SessionId
+    }
+    /** No handoff is recorded under the supplied identity. */
+    'session/handoff-not-found': Record<string, never>
+    /** This host composes no storage facility, so the handoff ledger cannot exist. */
+    'session/handoff-unavailable': Record<string, never>
+    /** The source Session or its handoff is still producing; retry after it settles. */
+    'session/handoff-busy': { readonly sessionId: SessionId; readonly reason: string }
+    /** The source moved past the recorded cut; re-finalize or prepare an incremental handoff. */
+    'session/handoff-conflict': {
+      readonly sessionId: SessionId
+      readonly expectedThroughSeq: number
+      readonly currentThroughSeq: number
+      /** What the caller must reconcile when the cuts are not the disagreement. */
+      readonly reason?: string
+    }
+    /** The supplied digest does not identify the supplied body. */
+    'session/handoff-content-mismatch': {
+      readonly expectedSha256: string
+      readonly actualSha256: string
+    }
+    /** A recorded handoff reached a failed phase; the reason is durable and queryable. */
+    'session/handoff-failed': { readonly handoffId: string; readonly reason: string }
+    /** Model-request-side evidence is missing or contradicts the record; commit is not judgeable. */
+    'session/handoff-unverified': {
+      readonly handoffId: string
+      readonly targetSessionId: SessionId
+      readonly reason: string
+    }
     'session/migration-required': { readonly sessionId: SessionId }
     'subagent/not-found': {
       readonly parentSessionId: SessionId
@@ -316,6 +348,94 @@ export interface SessionForkRequest {
 /** Identity of a newly forked Session. */
 export interface SessionForkValue {
   readonly sessionId: SessionId
+}
+
+/** Recorded lifecycle phase of one host Session handoff. */
+export type SessionHandoffPhase = 'preparing' | 'prepared' | 'committed' | 'failed'
+
+/** Configuration the successor Session is rebuilt from. */
+export interface SessionHandoffTarget {
+  /** Workspace the successor joins; omission keeps the source Session's directory. */
+  readonly workspaceId?: WorkspaceId
+  /** Agent preset composition of the successor; omission runs the configured default. */
+  readonly agentPreset?: string
+  /** Provider route of the successor's own requests. */
+  readonly provider: string
+  /** Exact model of the successor's own requests. */
+  readonly model: string
+}
+
+/**
+ * Bounded handoff body admitted into the successor as its model-visible
+ * starting input. The caller supplies the digest that identifies it; a
+ * mismatch refuses the handoff instead of recording an unverifiable body.
+ */
+export interface SessionHandoffBody {
+  /** Handoff text, verbatim; its digest is what the successor request is checked against. */
+  readonly content: string
+  /** SHA-256 hex digest of {@link content}. */
+  readonly sha256: string
+  /** Opaque evidence references the caller cites for this body. */
+  readonly evidenceRefs: readonly string[]
+}
+
+/** Prepare one handoff from an exact source cut into a new successor Session. */
+export interface SessionHandoffRequest {
+  /** Caller-minted identity making the request idempotent; one id admits one successor. */
+  readonly requestId: string
+  /** Session the body was taken from. */
+  readonly sourceSessionId: SessionId
+  /** Inclusive source event seq the body covers; later events make the request a conflict. */
+  readonly expectedThroughSeq: number
+  readonly handoff: SessionHandoffBody
+  readonly target: SessionHandoffTarget
+}
+
+/** Prepared handoff: the successor and the exact input position carrying the body. */
+export interface SessionHandoffValue {
+  readonly handoffId: string
+  readonly targetSessionId: SessionId
+  readonly sourceThroughSeq: number
+  /** Digest of the admitted body, as recorded. */
+  readonly admittedContentHash: string
+  /** Seq of the successor's model-visible handoff input. */
+  readonly targetInputSeq: number
+  /** `prepared` while the successor's first request is unproven, `committed` after it is. */
+  readonly phase: 'prepared' | 'committed'
+}
+
+/** Commit one prepared handoff after its request evidence is available. */
+export interface SessionHandoffCommitRequest {
+  readonly handoffId: string
+  /** Source cut the caller still expects; a different cut is a conflict, not a silent retarget. */
+  readonly expectedSourceThroughSeq: number
+}
+
+/** Committed handoff: the surviving successor identity. */
+export interface SessionHandoffCommitValue {
+  readonly phase: 'committed'
+  readonly successorSessionId: SessionId
+}
+
+/** Read one recorded handoff phase by handoff id or request id. */
+export interface SessionHandoffStatusRequest {
+  readonly handoffId?: string
+  readonly requestId?: string
+}
+
+/** Recorded handoff state; a failed attempt reports its reason instead of vanishing. */
+export interface SessionHandoffStatusValue {
+  readonly handoffId: string
+  readonly phase: SessionHandoffPhase
+  readonly sourceSessionId: SessionId
+  readonly sourceThroughSeq: number
+  readonly targetSessionId: SessionId | null
+  readonly targetInputSeq: number | null
+  readonly admittedContentHash: string
+  /** Model-request-side evidence, present once the successor's first request was observed. */
+  readonly requestEvidence?: { readonly observedAt: number; readonly matched: boolean }
+  /** Recorded failure, present when the phase is `failed`. */
+  readonly failure?: { readonly code: string; readonly message: string }
 }
 
 /** Session prompt request. */

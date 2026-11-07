@@ -12,11 +12,14 @@
   en: 4914824c347fdab5
   zh: 684a7b7fa970c39f
 /session-controller/table-of-contents:
-  en: 1fdf707322fb6996
-  zh: 0204f7e9d4aa3cce
+  en: f956418c4ce07bdb
+  zh: 4dbb7600464520f3
 /session-controller/use-this-package:
-  en: 22136176884a239b
-  zh: b8eeea5908b9a6fd
+  en: ae60fb2008fd45d1
+  zh: ec6468f2db4d69fc
+/session-controller/session-handoff:
+  en: 0788f75d27ad60d0
+  zh: 430920afb9be2135
 /session-controller/client-references:
   en: 41bdda1ac32df558
   zh: aa5d0e325924066b
@@ -33,8 +36,8 @@
   en: 22fc0c9dbedd3bb6
   zh: fad040ca55fd0e0a
 /session-controller/known-limitations-and-deferred-work:
-  en: 5db0f9f69a8be926
-  zh: 6ba1cc4a3850fcbc
+  en: 23e2cc91332821e9
+  zh: 734f14e3e0c4dbfc
 /session-controller/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: e88aeb617ffb74ea
