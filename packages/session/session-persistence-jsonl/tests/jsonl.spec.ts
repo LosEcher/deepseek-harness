@@ -2922,3 +2922,57 @@ describe('JsonlSessionPersistence listing concurrency', () => {
     await expect(listingCtx.sessionPersistence.list()).rejects.toBe(earlierSessionFailure)
   })
 })
+
+describe('JsonlSessionPersistence: cold-log memo counters', () => {
+  let memoRoot: string
+  let memoCtx: Context
+
+  beforeEach(async () => {
+    memoRoot = await mkdtemp(join(tmpdir(), 'dsh-jsonl-memo-'))
+    memoCtx = new Context()
+    await memoCtx.plugin(JsonlSessionPersistence, { root: memoRoot, compression: 'none' })
+  })
+
+  afterEach(async () => {
+    await memoCtx.fiber.dispose()
+    await rm(memoRoot, { recursive: true, force: true })
+  })
+
+  /** Read one stored session once: one memo probe on the current-generation path. */
+  async function readOnce(id: SessionId): Promise<void> {
+    const handle = await memoCtx.sessionPersistence.open(id, 'read')
+    await handle.close()
+  }
+
+  it('reports one debug line per 64 memo probes with every counter flattened', async () => {
+    const header = meta('memo-counters', '/work')
+    await writeLog(memoCtx.sessionPersistence, header, oneTurnLog())
+    const debug = vi.spyOn(memoCtx.logger, 'debug').mockImplementation(() => {})
+
+    for (let probe = 0; probe < 128; probe += 1) await readOnce(header.id)
+
+    // The first read parses and memoizes; every later read is a revision match.
+    expect(debug).toHaveBeenCalledTimes(2)
+    expect(debug.mock.calls[0]?.[0]).toMatch(/cold-log memo probes=64 hits=63 misses=1 evictions=0 entries=1/)
+    expect(debug.mock.calls[1]?.[0]).toMatch(/cold-log memo probes=128 hits=127 misses=1 evictions=0 entries=1/)
+  })
+
+  it('counts an eviction when a third session exceeds the entry bound', async () => {
+    for (const id of ['memo-bound-a', 'memo-bound-b', 'memo-bound-c']) {
+      await writeLog(memoCtx.sessionPersistence, meta(id, '/work'), oneTurnLog())
+    }
+    const debug = vi.spyOn(memoCtx.logger, 'debug').mockImplementation(() => {})
+
+    // Rotating three ids through a two-entry memo: every pass evicts and
+    // re-decodes, which is exactly the thrash the counters have to expose.
+    for (let round = 0; round < 22; round += 1) {
+      for (const id of ['memo-bound-a', 'memo-bound-b', 'memo-bound-c']) await readOnce(SessionId(id))
+    }
+
+    expect(debug).toHaveBeenCalledTimes(1)
+    // Probes 1-2 fill the memo, and probes 3-63 each evict the entry they
+    // displace; probe 64's own insert has not run when the line is read.
+    expect(debug.mock.calls[0]?.[0])
+      .toMatch(/cold-log memo probes=64 hits=0 misses=64 evictions=61 entries=2$/)
+  })
+})
