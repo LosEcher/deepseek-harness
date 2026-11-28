@@ -62,6 +62,10 @@ kind: "package-reference"
 
 `hydratePrepared(sessionOrView, events)` 接收预备 `Session` 或 `ReadonlySessionData`，通过 `sessionProjections.hydrate` 同步安装所有已登记投影在给定事件截面处的状态。它以匹配的缓存行作为起点，缓存恢复失败时从完整日志重试；由于观察可能包含尚未持久化的修复事件，它不写入检查点。
 
+### 可观测性
+
+`stats()` 以一个普通对象返回缓存的进程级计数器：`hydrateCalls`、`hydrateHits`、`hydrateMisses`、`hydrateRetries`、`replayedEvents`、`listingReads`、`listingHits`、`coldReads`、`coldReadHits`、`writes` 与 `writeFailures`。任何持有 context 的插件都可以直接读取，既不需要 debug 日志也不需要重启开关，用来区分根本未命中的缓存（`hydrateMisses` 占满 `hydrateCalls`）与命中了但折叠仍要付出代价的缓存（每次命中的 `replayedEvents`：播种行中最低水位到观测切点之间的事件数）。命中只表示身份匹配的行被交给了折叠，并不表示折叠跳过了工作：被 registry 按 `ver` 或水位丢弃的行会静默地从 `init` 重折，而记录中缺失的单元会重折整段日志。`listingReads`/`listingHits` 覆盖零 I/O 的列表读取面，`coldReads`/`coldReadHits` 覆盖以日志为准的冷折叠，`writes`/`writeFailures` 覆盖包括冷读回写在内的每次持久检查点。计数器只是普通数字，绝不按会话建条目，因此观测缓存不会让它增长内存；它们随进程重启归零。这里没有淘汰计数器，因为缓存没有淘汰路径：记录只会被整体替换，清理存量记录属于带外维护。
+
 ### 缓存保证什么
 
 日志领先，缓存跟随：活会话检查点先把会话的缓冲事件持久化，然后才保存缓存记录。因此崩溃可能让缓存落后于日志，但绝不会让缓存领先。读取和写入共享存储域内一致的内存状态；逐单元写入链只在持久化成功后修改内存。每个带版本戳的记录必须匹配当前运行单元的 schema 与生命周期身份（`formatVersion`、`createdAt`、`cwd`、`isSeeded`）；fold 面（`hydratePrepared`、`coldSnapshot` 与检查点写入）还要求精确的 `inheritedEventCount`，因此从另一会话格式代或 fork 切点折叠出的行不能播种调用方。JSON 后端把每条记录存于仅所有者可访问的 `<root>/session_projcache/sessions/<id>.json` 目录树中。Domain 读取校验保留检查点值中的所有自有 JSON 键，包括不透明元数据中的 `__proto__` 与 `constructor`。它拒绝无法无损完成 JSON 往返的值，并与检查点写入使用相同规则。随后，每个 projection 用自己的 `stateSchema` 校验 hydration 状态；承载不透明 JSON 的字段需要使用保留其键的校验器。

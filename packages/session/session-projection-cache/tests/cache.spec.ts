@@ -18,15 +18,15 @@ import { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import {
   SESSION_FORMAT_VERSION,
-  type SessionId,
+  SessionId,
   SessionLogOffset,
   SessionSeq,
 } from '@deepseek-ai/dsh-session'
 import type { Session as SessionInterface } from '@deepseek-ai/dsh-session'
-import SessionStore, { type Session } from '@deepseek-ai/dsh-session-store'
+import SessionStore, { Session } from '@deepseek-ai/dsh-session-store'
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
+import type { ProjectionDefinition, ProjectionSnapshot } from '@deepseek-ai/dsh-session-projection'
 import type { SessionProjectionSummaryExcluded } from '@deepseek-ai/dsh-session-projection/types'
 import Storage from '@deepseek-ai/dsh-storage'
 import {
@@ -36,6 +36,7 @@ import {
   apply as storageDomainApply, Config as storageDomainConfig, inject as storageDomainInject, name as storageDomainName,
 } from '@deepseek-ai/dsh-storage-domain'
 import SessionProjectionCache from '../src/index.ts'
+import type { ProjectionCacheStats } from '../src/index.ts'
 import { checkpointRecord, projectionCacheDomainSpec } from '../src/spec.ts'
 import type { CheckpointRecord } from '../src/spec.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -194,6 +195,28 @@ async function ownedSession(ctx: Context, id: SessionId) {
   }, { inject: ['sessions'] }))
   if (session === undefined) throw new Error('session was not created')
   return { session, owner }
+}
+
+/** One session's event log: turn/start, one mark per group, turn/end. */
+const eventLog = (marks: string[][]): SessionEvent[] => {
+  const events: SessionEvent[] = [
+    { type: 'turn/start', seq: SessionSeq(0), time: 0, data: { turn: 1 } },
+  ]
+  for (const m of marks) {
+    events.push({
+      type: 'cache-test/mark',
+      seq: SessionSeq(events.length),
+      time: events.length,
+      data: { marks: m },
+    })
+  }
+  events.push({
+    type: 'turn/end',
+    seq: SessionSeq(events.length),
+    time: events.length,
+    data: { turn: 1, reason: { kind: 'completed' } },
+  })
+  return events
 }
 
 /** The stored record for one session id (undefined = absent or unreadable). */
@@ -791,27 +814,7 @@ describe('SessionProjectionCache listing read', () => {
 })
 
 describe('SessionProjectionCache cold-read seeding', () => {
-  /** One session's event log: turn/start, one mark per group, turn/end. */
-  const storedLog = (marks: string[][]): SessionEvent[] => {
-    const events: SessionEvent[] = [
-      { type: 'turn/start', seq: SessionSeq(0), time: 0, data: { turn: 1 } },
-    ]
-    for (const m of marks) {
-      events.push({
-        type: 'cache-test/mark',
-        seq: SessionSeq(events.length),
-        time: events.length,
-        data: { marks: m },
-      })
-    }
-    events.push({
-      type: 'turn/end',
-      seq: SessionSeq(events.length),
-      time: events.length,
-      data: { turn: 1, reason: { kind: 'completed' } },
-    })
-    return events
-  }
+  const storedLog = eventLog
 
   it.each(['session', 'view'] as const)('hydratePrepared seeds a %s from matching rows and retries the exact log on malformed rows', async (source) => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
@@ -959,5 +962,176 @@ describe('SessionProjectionCache summary reads', () => {
     })
     // No record for this id: a key-subset read reports absence like the complete face.
     expect(cache.cachedSnapshot(headerOf(brandString<SessionId>('summary-absent')), summaryKeys)).toBeUndefined()
+  })
+})
+
+describe('SessionProjectionCache counters', () => {
+  /** The observation cut every request in the sequence shares: seqs 0..2. */
+  const events = eventLog([['fresh']])
+
+  /** Seed the record set the behavior snapshot reads, in one fixed layout. */
+  async function seedSequenceRecords(root: string): Promise<void> {
+    // A matching record whose watermark leaves one event of tail.
+    await seedRecord(root, 'seq-hit', {
+      'cache-test/marks': { ver: 1, seq: SessionSeq(1), val: { marks: ['cached'] } },
+    })
+    // A matching record at the cut: nothing left to replay.
+    await seedRecord(root, 'seq-current', {
+      'cache-test/marks': { ver: 1, seq: SessionSeq(2), val: { marks: ['current'] } },
+    })
+    // A matching record whose row claims events past the observation cut.
+    await seedRecord(root, 'seq-ahead', {
+      'cache-test/marks': { ver: 1, seq: SessionSeq(9), val: { marks: ['ahead'] } },
+    })
+    // A matching record whose rows the fold rejects.
+    await seedRecord(root, 'seq-malformed', {
+      'cache-test/marks': { ver: 1, seq: SessionSeq(1), val: { marks: 'malformed' } },
+    })
+    // A matching record that carries no rows at all.
+    await seedRecord(root, 'seq-rowsless', {})
+    // A record bound to another lifecycle under the same id.
+    await seedRecord(root, 'seq-foreign', {
+      'cache-test/marks': { ver: 1, seq: SessionSeq(0), val: { marks: ['foreign'] } },
+    }, {
+      formatVersion: SESSION_FORMAT_VERSION,
+      createdAt: 77,
+      isSeeded: false,
+      inheritedEventCount: SessionLogOffset(0),
+    })
+  }
+
+  /** One request and the block it answered with. */
+  interface RequestOutcome {
+    request: string
+    result: ProjectionSnapshot | undefined
+  }
+
+  /** A prepared Session over the shared observation cut. */
+  const prepared = (ctx: Context, id: string, seed: readonly SessionEvent[] = events): Promise<Session> =>
+    createUnpublishedSession(ctx, { id: SessionId(id), seed, header: headerOf(SessionId(id)) })
+
+  /**
+   * The fixed request sequence: every cache decision kind, in one order.
+   * Seeded values differ from what the log folds to, so each outcome shows
+   * whether the answer came from the stored record or from the exact log.
+   */
+  async function runSequence(ctx: Context, cache: SessionProjectionCache): Promise<RequestOutcome[]> {
+    const outcomes: RequestOutcome[] = []
+    for (const id of ['seq-hit', 'seq-current', 'seq-ahead', 'seq-malformed', 'seq-rowsless', 'seq-absent', 'seq-foreign']) {
+      outcomes.push({ request: `hydrate ${id}`, result: cache.hydratePrepared(await prepared(ctx, id), events) })
+    }
+    for (const id of ['seq-hit', 'seq-absent', 'seq-foreign']) {
+      outcomes.push({ request: `list ${id}`, result: cache.cachedSnapshot(headerOf(SessionId(id))) })
+    }
+    const written = whenWritten(ctx, SessionId('seq-hit'))
+    outcomes.push({
+      request: 'cold seq-hit',
+      result: cache.coldSnapshot(headerOf(SessionId('seq-hit')), SessionLogOffset(0), events),
+    })
+    await written
+    return outcomes
+  }
+
+  /** The decision-bearing part of one outcome: the served block at its watermark. */
+  const summarize = (outcome: RequestOutcome): unknown => outcome.result === undefined
+    ? { request: outcome.request, block: undefined }
+    : { request: outcome.request, block: { asOfSeq: outcome.result.asOfSeq, marks: outcome.result.values['cache-test/marks'] } }
+
+  it('decides the same hits and misses when the fixed sequence runs twice, and accounts for them', async () => {
+    /** One full run over its own seeded root: the transcript, and the cache it left behind. */
+    const run = async (): Promise<{ transcript: unknown[]; cache: SessionProjectionCache }> => {
+      // Independently seeded roots: nothing but the sequence itself links the runs.
+      const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
+      roots.push(root)
+      await seedSequenceRecords(root)
+      const { ctx, cache } = await harness({ root })
+      return { transcript: (await runSequence(ctx, cache)).map(summarize), cache }
+    }
+    const first = await run()
+    const second = await run()
+
+    // Behavior snapshot: ONE expected transcript, reproduced by both runs.
+    // A changed hit/miss decision changes a served value or its watermark here.
+    const expected = [
+      { request: 'hydrate seq-hit', block: { asOfSeq: 2, marks: { marks: ['cached'] } } },
+      { request: 'hydrate seq-current', block: { asOfSeq: 2, marks: { marks: ['current'] } } },
+      // The row claims events past the cut, so the fold refolds it from `init`.
+      { request: 'hydrate seq-ahead', block: { asOfSeq: 2, marks: { marks: ['fresh'] } } },
+      // The row cannot seed the fold; the retry folds the exact log.
+      { request: 'hydrate seq-malformed', block: { asOfSeq: 2, marks: { marks: ['fresh'] } } },
+      { request: 'hydrate seq-rowsless', block: { asOfSeq: 2, marks: { marks: ['fresh'] } } },
+      { request: 'hydrate seq-absent', block: { asOfSeq: 2, marks: { marks: ['fresh'] } } },
+      // Another lifecycle under the same id: refused, never served.
+      { request: 'hydrate seq-foreign', block: { asOfSeq: 2, marks: { marks: ['fresh'] } } },
+      { request: 'list seq-hit', block: { asOfSeq: 1, marks: { marks: ['cached'] } } },
+      { request: 'list seq-absent', block: undefined },
+      { request: 'list seq-foreign', block: undefined },
+      { request: 'cold seq-hit', block: { asOfSeq: 2, marks: { marks: ['cached'] } } },
+    ]
+    expect(first.transcript).toEqual(expected)
+    expect(second.transcript).toEqual(expected)
+
+    // The counters agree with that transcript, and both runs account identically.
+    const counters: ProjectionCacheStats = first.cache.stats()
+    expect(second.cache.stats()).toEqual(counters)
+    expect(counters.hydrateCalls).toBe(7)
+    expect(counters.hydrateHits).toBe(5)
+    expect(counters.hydrateMisses).toBe(2)
+    expect(counters.hydrateRetries).toBe(1)
+    expect(counters.hydrateCalls).toBe(counters.hydrateHits + counters.hydrateMisses)
+    // seq-hit (2−1) + seq-malformed (2−1); the row past the cut and the
+    // rows-less record leave nothing to replay.
+    expect(counters.replayedEvents).toBe(2)
+    expect(counters.listingReads).toBe(3)
+    expect(counters.listingHits).toBe(1)
+    // The one cold read is the seeded one at the end of the sequence.
+    expect(counters.coldReads).toBe(1)
+    expect(counters.coldReadHits).toBe(1)
+    // The cold read's write-back is the only durable write here.
+    expect(counters.writes).toBe(1)
+    expect(counters.writeFailures).toBe(0)
+
+    // Reading the counters never hands out the cache's own accounting.
+    const copy = second.cache.stats()
+    copy.hydrateCalls = 999
+    expect(second.cache.stats().hydrateCalls).toBe(7)
+  })
+
+  it('measures the replay tail from the lowest watermark, never below zero', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
+    roots.push(root)
+    // Descending watermarks: the tail is set by the LOWEST row, not by the
+    // first one in record order.
+    await seedRecord(root, 'tail-lowest', {
+      'cache-test/marks': { ver: 1, seq: SessionSeq(2), val: { marks: ['cached'] } },
+      'cache-test/secondary-marks': { ver: 1, seq: SessionSeq(0), val: { marks: ['secondary'] } },
+      'cache-test/marks3': { ver: 1, seq: SessionSeq(1), val: { marks: ['third'] } },
+    })
+    const { ctx, cache } = await harness({ root })
+    // Cut at seq 2, lowest watermark 0: two events of tail.
+    cache.hydratePrepared(await prepared(ctx, 'tail-lowest'), events)
+    expect(cache.stats().replayedEvents).toBe(2)
+    // An observation shorter than every row leaves no tail — never a negative one.
+    cache.hydratePrepared(await prepared(ctx, 'tail-lowest', []), [])
+    expect(cache.stats()).toMatchObject({ hydrateCalls: 2, replayedEvents: 2 })
+  })
+
+  it('counts a rejected durable write without hiding it from the fail-soft caller', async () => {
+    const { ctx, cache } = await harness()
+    const id = SessionId('counter-bad-write')
+    const created = whenWritten(ctx, id)
+    const session = await createLiveSession(ctx, { id })
+    await created
+    expect(cache.stats().writes).toBe(1)
+    // A unit whose state violates the plain-JSON contract fails the write loud.
+    await ctx.sessionProjections.register({
+      key: 'cache-test/marks2',
+      stateSchema: z.custom<Map<string, string>>(() => true),
+      init: () => new Map<string, string>(),
+      apply: state => state,
+      stateVersion: 1,
+    })
+    await expect(cache.write(session)).rejects.toThrow('not losslessly JSON-serializable')
+    expect(cache.stats()).toMatchObject({ writes: 2, writeFailures: 1 })
   })
 })

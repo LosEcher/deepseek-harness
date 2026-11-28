@@ -86,6 +86,47 @@ export const Config: z<Config> = z.object({
   writeIntervalMs: z.natural().min(1).required(),
 })
 
+/**
+ * Process-lifetime counters describing what the cache did, readable without a
+ * debug log. The record holds numbers only — no per-session entry ever
+ * accumulates — so observing the cache costs one fixed allocation regardless
+ * of how many sessions it has checkpointed. Counters are monotonic from
+ * service init and are never reset. They describe cache decisions, plus one
+ * measure of what a hit left behind: a hit means identity-matching rows were
+ * handed to the fold, while {@link ProjectionCacheStats.replayedEvents} bounds
+ * the log that fold still had to walk.
+ */
+export interface ProjectionCacheStats {
+  /** `hydratePrepared` calls (the prepared-Session open path). */
+  hydrateCalls: number
+  /** Calls whose fold was seeded from an identity-matching record. */
+  hydrateHits: number
+  /** Calls with no identity-matching record: the fold started at `init` over the exact log. */
+  hydrateMisses: number
+  /** Hits whose seeded rows threw during the fold, so the fold retried from the exact log. */
+  hydrateRetries: number
+  /**
+   * Events between the seeded rows' lowest watermark and the observation cut:
+   * the tail those rows left for the fold to walk. The registry may still skip
+   * it when the Session's cells are already complete. A unit absent from the
+   * record refolds its whole log and contributes nothing here, so this is a
+   * lower bound on the replay a hit cost.
+   */
+  replayedEvents: number
+  /** Zero-I/O listing reads: every `cachedSnapshot` and `cachedPredecessorTitle` call. */
+  listingReads: number
+  /** Listing reads that served a block from an identity-matching record. */
+  listingHits: number
+  /** `coldSnapshot` calls (the log-backed cold fold). */
+  coldReads: number
+  /** Cold reads seeded from an identity-matching record instead of folding from `init`. */
+  coldReadHits: number
+  /** Durable checkpoint writes attempted, including cold-read write-backs. */
+  writes: number
+  /** Durable checkpoint writes that failed; every failure is contained by a fail-soft path. */
+  writeFailures: number
+}
+
 /** Per-session write-behind bookkeeping (live sessions only; dropped at retire). */
 interface DirtyState {
   /** Committed events since the last durable write. */
@@ -110,6 +151,19 @@ export class SessionProjectionCache extends Service {
 
   private table?: KvTable<SessionId, CheckpointRecord>
   private readonly dirty = new Map<Session, DirtyState>()
+  private readonly counters: ProjectionCacheStats = {
+    hydrateCalls: 0,
+    hydrateHits: 0,
+    hydrateMisses: 0,
+    hydrateRetries: 0,
+    replayedEvents: 0,
+    listingReads: 0,
+    listingHits: 0,
+    coldReads: 0,
+    coldReadHits: 0,
+    writes: 0,
+    writeFailures: 0,
+  }
 
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'sessionProjectionCache')
@@ -164,10 +218,13 @@ export class SessionProjectionCache extends Service {
     meta: SessionHeader,
     keys?: ProjectionKeySelection,
   ): ProjectionSnapshot | undefined {
+    this.counters.listingReads += 1
     const expected = lifecycleIdentityOf(meta)
     const record = this.requireTable().get(meta.id)
     if (record === undefined || !currentLifecycleMatches(record.identity, expected)) return undefined
-    return this.viewRecord(record, keys)
+    const block = this.viewRecord(record, keys)
+    if (block !== undefined) this.counters.listingHits += 1
+    return block
   }
 
   /**
@@ -186,10 +243,13 @@ export class SessionProjectionCache extends Service {
    *   incompatible with the title unit.
    */
   cachedPredecessorTitle(meta: SessionHeader): ProjectionSnapshot | undefined {
+    this.counters.listingReads += 1
     const expected = lifecycleIdentityOf(meta)
     const record = this.requireTable().get(meta.id)
     if (record === undefined || !predecessorIdentityMatches(record.identity, expected)) return undefined
-    return this.viewRecord(record, [PREDECESSOR_TITLE_KEY])
+    const block = this.viewRecord(record, [PREDECESSOR_TITLE_KEY])
+    if (block !== undefined) this.counters.listingHits += 1
+    return block
   }
 
   /**
@@ -225,13 +285,17 @@ export class SessionProjectionCache extends Service {
     session: Session | ReadonlySessionData,
     events: readonly SessionEvent[],
   ): ProjectionSnapshot {
+    this.counters.hydrateCalls += 1
     const record = this.recordFor(
       session.header.id,
       identityOf(session.header, session.inheritedEventCount),
     )
     if (record === undefined) {
+      this.counters.hydrateMisses += 1
       return this.ctx.sessionProjections.hydrate(session, {}, events, SessionLogOffset(0))
     }
+    this.counters.hydrateHits += 1
+    this.counters.replayedEvents += replayTail(record, events)
     try {
       return this.ctx.sessionProjections.hydrate(
         session,
@@ -242,6 +306,7 @@ export class SessionProjectionCache extends Service {
     } catch {
       // Cached rows are disposable derived data. Retry from the exact log so a
       // stale schema cannot make a valid Session unreadable.
+      this.counters.hydrateRetries += 1
       return this.ctx.sessionProjections.hydrate(session, {}, events, SessionLogOffset(0))
     }
   }
@@ -292,8 +357,11 @@ export class SessionProjectionCache extends Service {
     events: readonly SessionEvent[],
   ): ProjectionSnapshot {
     const identity = identityOf(meta, inheritedEventCount)
+    this.counters.coldReads += 1
+    const record = this.recordFor(meta.id, identity)
+    if (record !== undefined) this.counters.coldReadHits += 1
     const restored = this.ctx.sessionProjections.restore(
-      this.recordFor(meta.id, identity)?.rows ?? {},
+      record?.rows ?? {},
       events,
       SessionLogOffset(0),
       meta,
@@ -305,6 +373,18 @@ export class SessionProjectionCache extends Service {
       this.ctx.logger.warn(`session projection cache: cold-read write-back for "${meta.id}" failed (cache stays stale): ${String(error)}`)
     })
     return restored.snapshot
+  }
+
+  /**
+   * Snapshot the process-lifetime counters. Safe to call at any time and from
+   * any plugin: the return value is a copy, so a caller's bookkeeping can
+   * never mutate the cache's own accounting. Pair it with CPU evidence to tell
+   * a cache that never hit (`hydrateMisses` dominates) from one that hit and
+   * still walked the log (`replayedEvents` per hit).
+   * @returns the current counter values.
+   */
+  stats(): ProjectionCacheStats {
+    return { ...this.counters }
   }
 
 
@@ -389,11 +469,17 @@ export class SessionProjectionCache extends Service {
 
   /** Replace one session's stored record with its log identity and a detached snapshot of `rows`. */
   private async put(id: SessionId, identity: CheckpointIdentity, rows: ProjectionCheckpoint): Promise<void> {
-    const detached = snapshotJsonValue(rows)
-    if (detached === undefined) {
-      throw new TypeError('projection checkpoint is not losslessly JSON-serializable (a unit state violates the plain-JSON contract)')
+    this.counters.writes += 1
+    try {
+      const detached = snapshotJsonValue(rows)
+      if (detached === undefined) {
+        throw new TypeError('projection checkpoint is not losslessly JSON-serializable (a unit state violates the plain-JSON contract)')
+      }
+      await this.requireTable().put(id, { identity, rows: detached as CheckpointRecord['rows'] })
+    } catch (error) {
+      this.counters.writeFailures += 1
+      throw error
     }
-    await this.requireTable().put(id, { identity, rows: detached as CheckpointRecord['rows'] })
   }
 
   private requireTable(): KvTable<SessionId, CheckpointRecord> {
@@ -401,6 +487,20 @@ export class SessionProjectionCache extends Service {
     if (this.table === undefined) throw new Error('session projection cache is not initialized')
     return this.table
   }
+}
+
+/**
+ * Events between the seeded rows' lowest watermark and the observation cut:
+ * the folds' remaining walk over the log. A row past the cut (an observation
+ * shorter than the stored checkpoint) or an empty record contributes nothing.
+ */
+function replayTail(record: CheckpointRecord, events: readonly SessionEvent[]): number {
+  const cut = events.at(-1)?.seq ?? -1
+  let lowest: number | undefined
+  for (const row of Object.values(record.rows)) {
+    if (lowest === undefined || row.seq < lowest) lowest = row.seq
+  }
+  return lowest === undefined ? 0 : Math.max(0, cut - lowest)
 }
 
 /** Project a header onto the identity fields a header alone can witness. */
