@@ -178,6 +178,7 @@ describe('native row drag previews', () => {
         runningSubagentCount: 0, completed: false, updatedAt: 0, pinned: false, archived: false,
       }} currentId={undefined} now={0} onOpen={vi.fn()} drag={drag} t={t} />)
     const row = screen.getByRole('treeitem')
+    const source = kind === 'workspace' ? screen.getByText('Draggable row').closest<HTMLElement>('[draggable]')! : row
     stubRect(row)
     row.style.paddingInlineStart = '32px'
     const transfer = {
@@ -185,18 +186,18 @@ describe('native row drag previews', () => {
       setDragImage: vi.fn<(image: HTMLElement, x: number, y: number) => void>(),
     }
     const start = () => {
-      const event = createEvent.dragStart(row, { dataTransfer: transfer })
+      const event = createEvent.dragStart(source, { dataTransfer: transfer })
       Object.defineProperties(event, { clientX: { value: 65 }, clientY: { value: 112 } })
-      fireEvent(row, event)
+      fireEvent(source, event)
       return transfer.setDragImage.mock.calls.at(-1)![0]
     }
-    return { ...view, row, drag, transfer, start }
+    return { ...view, row, source, drag, transfer, start }
   }
 
   it.each(['workspace', 'session'] as const)('uses an inert offscreen %s copy without changing the source row', (kind) => {
-    const { row, drag, transfer, start } = fixture(kind)
+    const { row, source, drag, transfer, start } = fixture(kind)
     const originalStyle = row.getAttribute('style')
-    fireEvent.dragEnd(row)
+    fireEvent.dragEnd(source)
     expect(drag.end).not.toHaveBeenCalled()
     const image = start()
     expect(transfer.setDragImage).toHaveBeenCalledWith(image, 65, 12)
@@ -218,18 +219,18 @@ describe('native row drag previews', () => {
     expect(image.firstElementChild).not.toBe(row)
     expect(screen.getAllByRole('treeitem')).toEqual([row])
     expect(row.getAttribute('style')).toBe(originalStyle)
-    expect(row.getAttribute('draggable')).toBe('true')
+    expect(source.getAttribute('draggable')).toBe('true')
   })
 
   it.each(['workspace', 'session'] as const)('keeps %s dragging active when the browser rejects its preview', (kind) => {
-    const { drag, transfer, start } = fixture(kind)
+    const { source, drag, transfer, start } = fixture(kind)
     transfer.setDragImage.mockImplementation(() => { throw new DOMException('Image unavailable') })
     const image = start()
     expect(drag.start).toHaveBeenCalledOnce()
     expect(vi.mocked(drag.start).mock.invocationCallOrder[0])
       .toBeLessThan(transfer.setDragImage.mock.invocationCallOrder[0]!)
     expect(image.isConnected).toBe(false)
-    fireEvent.dragEnd(screen.getByRole('treeitem'))
+    fireEvent.dragEnd(source)
     expect(drag.end).toHaveBeenCalledOnce()
   })
 
@@ -247,12 +248,12 @@ describe('native row drag previews', () => {
   })
 
   it.each(['workspace', 'session'] as const)('removes %s previews on replacement, drag end, and unmount', (kind) => {
-    const { row, drag, start, unmount } = fixture(kind)
+    const { source, drag, start, unmount } = fixture(kind)
     const first = start()
     const second = start()
     expect(first.isConnected).toBe(false)
     expect(second.isConnected).toBe(true)
-    fireEvent.dragEnd(row)
+    fireEvent.dragEnd(source)
     expect(second.isConnected).toBe(false)
     expect(drag.end).toHaveBeenCalledOnce()
     const third = start()
@@ -694,7 +695,7 @@ describe('workspace browser rows', () => {
     expect(useWorkspaceAccess).toHaveBeenCalledWith(wid('project'), 'session/create')
     // Mutations stay gated while the menu remains available for file-manager and plugin actions.
     expect(screen.queryByRole('button', { name: '在“Project”中新建会话' })).toBeNull()
-    expect(screen.getByRole('treeitem').getAttribute('draggable')).toBe('false')
+    expect(screen.getByRole('treeitem').querySelector('[draggable]')?.getAttribute('draggable')).toBe('false')
     expect(screen.getByRole('button', { name: '工作区“Project”的操作' })).toBeTruthy()
     allowed.clear()
     view.rerender(<ProjectRowItem {...props} useWorkspaceAccess={useWorkspaceAccess} />)
@@ -705,9 +706,33 @@ describe('workspace browser rows', () => {
       allowed.add(endpoint)
     }
     view.rerender(<ProjectRowItem {...props} useWorkspaceAccess={useWorkspaceAccess} />)
-    expect(screen.getByRole('treeitem').getAttribute('draggable')).toBe('true')
+    expect(screen.getByRole('treeitem').querySelector('[draggable]')?.getAttribute('draggable')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: '在“Project”中新建会话' }))
     expect(props.onCreate).toHaveBeenCalledExactlyOnceWith(props.group.workspaceId)
+  })
+
+  it('expands a focused Workspace with Enter or Space without handling descendant controls or shortcuts', () => {
+    const group: GroupNode = {
+      key: 'project', workspaceId: wid('project'), cwd: '/projects/project', createdAt: 0, label: 'Project',
+      sessionCount: 0, expanded: false, containsCurrent: false, sessions: [],
+    }
+    const onToggle = vi.fn()
+    const onCreate = vi.fn()
+    render(<ProjectRowItem group={group} onToggle={onToggle} onCreate={onCreate} t={t} />)
+    const row = screen.getByRole('treeitem')
+    expect(row.tabIndex).toBe(0)
+    expect(fireEvent.keyDown(row, { key: 'Enter' })).toBe(false)
+    expect(fireEvent.keyDown(row, { key: ' ' })).toBe(false)
+    expect(onToggle).toHaveBeenCalledTimes(2)
+    for (const modifier of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey']) {
+      expect(fireEvent.keyDown(row, { key: 'Enter', [modifier]: true })).toBe(true)
+    }
+    expect(fireEvent.keyDown(row, { key: 'ArrowDown' })).toBe(true)
+    const create = screen.getByRole('button', { name: '在“Project”中新建会话' })
+    expect(fireEvent.keyDown(create, { key: 'Enter' })).toBe(true)
+    fireEvent.click(create)
+    expect(onCreate).toHaveBeenCalledExactlyOnceWith(group.workspaceId)
+    expect(onToggle).toHaveBeenCalledTimes(2)
   })
 
   it('ungrouped bucket offers no New Session and asks no access', () => {

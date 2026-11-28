@@ -292,7 +292,7 @@ describe.skipIf(MODE === 'record')('web e2e: details panel follows the current S
     expect(await page.getByText('Details', { exact: true }).isVisible()).toBe(false)
 
     const ungrouped = page.getByText('Ungrouped', { exact: true })
-    const ungroupedRow = ungrouped.locator('..').locator('..')
+    const ungroupedRow = page.locator('[data-row-key^="workspace:"]').filter({ has: ungrouped })
     if (await ungroupedRow.getAttribute('aria-expanded') !== 'true') await ungrouped.click()
     await expect.poll(() => ungroupedRow.getAttribute('aria-expanded')).toBe('true')
     // A cold Session's row may still show its cwd until its history loads.

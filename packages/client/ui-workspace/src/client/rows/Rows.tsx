@@ -244,7 +244,8 @@ interface ProjectRowActions {
  * has neither, because it has no backing Workspace to start a Session in.
  * `containsCurrent` arrives on the node (derivation fact, no renderer scan).
  * Create and drag follow the Workspace access snapshot. Menu providers own
- * their access checks; the ungrouped bucket has no Workspace menu.
+ * their access checks; the ungrouped bucket has no Workspace menu. Workspace
+ * dragging starts only from the leading icon/title area, separate from actions.
  * @param props.group - derived group node.
  * @param props.containsCurrentDescendant - highlight an ancestor even when its subtree is collapsed.
  * @param props.onToggle - expand/collapse the group.
@@ -289,36 +290,48 @@ function ProjectRow({
   const label = row.workspaceId === undefined ? t('group.ungrouped') : row.label
   const active = containsCurrentDescendant || (group.expanded && group.containsCurrent)
   const menuOpen = useContextMenuTarget(target => target?.kind === 'workspace' && target.value.workspaceId === row.workspaceId)
+  const rowRef = useRef<HTMLDivElement>(null)
   const dragPreview = useRowDragPreview(css.dragPreview as string, DRAG_PREVIEW_PROPERTIES)
   const workspaceMenuTarget = row.workspaceId !== undefined && row.cwd !== undefined
     ? { workspaceId: row.workspaceId, path: row.cwd } : undefined
   const ownRow = (
     <div
+      ref={rowRef}
       className={clsx(css.projectRow, menuOpen && css.menuOpen)}
       data-row-key={`workspace:${group.key}`}
       role="treeitem"
       aria-expanded={row.expanded}
+      tabIndex={0}
       onClick={onToggle}
-      {...getTriggerProps(workspaceMenuTarget === undefined ? undefined : { kind: 'workspace', value: { ...workspaceMenuTarget, displayTitle: label } })}
-      draggable={drag !== undefined}
-      onDragStart={drag === undefined
-        ? undefined
-        : (e) => {
-          e.dataTransfer.effectAllowed = 'move'
-          e.dataTransfer.setData('text/plain', row.key)
-          drag.start()
-          dragPreview.start(e)
-        }}
-      onDragEnd={() => { if (dragPreview.clear()) drag?.end() }}
+      {...getTriggerProps(workspaceMenuTarget === undefined ? undefined : { kind: 'workspace', value: { ...workspaceMenuTarget, displayTitle: label } }, { onKeyDown: (event) => {
+        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+        event.preventDefault()
+        onToggle()
+      } })}
     >
-      <span className={clsx(css.slot, css.folder, active && css.folderActive)}>
-        {row.expanded ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />}
-      </span>
-      <span className={clsx(css.slot, css.chevron)}>
-        <IconTriangleRightFillRegular className={clsx(css.arrow, row.expanded && css.arrowOpen)} />
-      </span>
-      <span className={css.projectText}>
-        <span className={css.title}>{label}</span>
+      <span
+        className={css.projectDragHandle}
+        draggable={drag !== undefined}
+        onDragStart={drag === undefined
+          ? undefined
+          : (event) => {
+            event.dataTransfer.effectAllowed = 'move'
+            event.dataTransfer.setData('text/plain', row.key)
+            drag.start()
+            dragPreview.start(event, rowRef.current ?? undefined)
+          }}
+        onDragEnd={() => { if (dragPreview.clear()) drag?.end() }}
+      >
+        <span className={clsx(css.slot, css.folder, active && css.folderActive)}>
+          {row.expanded ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />}
+        </span>
+        <span className={clsx(css.slot, css.chevron)}>
+          <IconTriangleRightFillRegular className={clsx(css.arrow, row.expanded && css.arrowOpen)} />
+        </span>
+        <span className={css.projectText}>
+          <span className={css.title}>{label}</span>
+        </span>
       </span>
       <span className={css.rowActions}>
         {workspaceMenuTarget !== undefined && (

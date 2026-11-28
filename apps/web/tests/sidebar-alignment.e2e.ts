@@ -572,6 +572,88 @@ describe('web e2e: sidebar search alignment and row action targets', () => {
     }
   })
 
+  it.each([
+    ['menu', 'immediate'], ['create', 'immediate'],
+    ['menu', 'dwell'], ['create', 'dwell'],
+    ['menu', 'handoff'], ['create', 'handoff'],
+  ] as const)('activates the workspace %s action after pointer drift with %s hover', async (action, hover) => {
+    onTestFailed(() => saveFailureShot(page, `web-e2e-workspace-${action}-${hover}-drift`))
+    const row = page.locator('[data-row-key^="workspace:"]').filter({ hasText: workspaceTitle })
+    const label = action === 'menu' ? `Workspace actions for ${workspaceTitle}` : `New session in ${workspaceTitle}`
+    await page.mouse.move(1000, 400)
+    if (action === 'create') {
+      const session = page.locator('[data-row-key="session:sidebar-action-geometry"]')
+      await session.getByText(sessionTitle, { exact: true }).click()
+      await expect.poll(() => session.getAttribute('aria-selected')).toBe('true')
+    }
+    if (hover === 'handoff') {
+      await page.locator('[data-row-key="session:sidebar-action-geometry"] [class*="title"]').hover()
+      await page.getByRole('button', { name: `Copy: ${sessionTitle}`, exact: true }).waitFor()
+    }
+    const rowBox = await row.boundingBox()
+    if (rowBox === null) throw new Error('Workspace row has no layout box')
+    await page.mouse.move(rowBox.x + 40, rowBox.y + rowBox.height / 2)
+    if (hover !== 'immediate') {
+      await page.getByRole('button', { name: `Copy: ${scaffold.workspaceCwd}`, exact: true }).waitFor({ timeout: 5000 })
+    }
+    const button = row.getByRole('button', { name: label, exact: true })
+    const box = await button.boundingBox()
+    if (box === null) throw new Error('Workspace action has no layout box')
+    const expanded = await row.getAttribute('aria-expanded')
+    const order = await page.locator('[data-row-key^="workspace:"]').evaluateAll(rows => rows.map(row => row.getAttribute('data-row-key')))
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    try {
+      await page.mouse.move(box.x + box.width / 2 + 7, box.y + box.height / 2, { steps: 4 })
+    } finally {
+      await page.mouse.up()
+    }
+    if (action === 'menu') {
+      await page.getByRole('menu').getByRole('menuitem', { name: 'Rename', exact: true }).waitFor({ timeout: 5000 })
+      await page.mouse.move(1000, 400)
+      expect(await button.isVisible()).toBe(true)
+      await page.keyboard.press('Escape')
+    } else {
+      await expect.poll(() => page.locator('[data-row-key^="session:"][aria-selected="true"] [class*="title"]').allTextContents(), { timeout: 5000 })
+        .toEqual(['New Session'])
+    }
+    expect(await row.getAttribute('aria-expanded')).toBe(expanded)
+    expect(await page.locator('[data-row-key^="workspace:"]').evaluateAll(rows => rows.map(row => row.getAttribute('data-row-key')))).toEqual(order)
+    expect(await page.locator('body > [inert][aria-hidden="true"] > [role="treeitem"]').count()).toBe(0)
+    expect(tripwire.pageErrors).toEqual([])
+    expect(tripwire.warnings).toEqual([])
+  })
+
+  it('reveals workspace actions through keyboard focus and hides them after focus leaves', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-workspace-keyboard-actions'))
+    const row = page.locator('[data-row-key^="workspace:"]').filter({ hasText: workspaceTitle })
+    const menuButton = row.getByRole('button', { name: `Workspace actions for ${workspaceTitle}`, exact: true })
+    const createButton = row.getByRole('button', { name: `New session in ${workspaceTitle}`, exact: true })
+    await page.mouse.click(1000, 400)
+    expect(await menuButton.isVisible()).toBe(false)
+    await page.getByRole('button', { name: 'Add workspace', exact: true }).focus()
+    await page.keyboard.press('Tab')
+    expect(await row.evaluate(element => element === document.activeElement)).toBe(true)
+    expect(await menuButton.isVisible()).toBe(true)
+    const expanded = await row.getAttribute('aria-expanded')
+    await page.keyboard.press('Space')
+    await expect.poll(() => row.getAttribute('aria-expanded')).toBe(expanded === 'true' ? 'false' : 'true')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => row.getAttribute('aria-expanded')).toBe(expanded)
+    await page.keyboard.press('Tab')
+    expect(await menuButton.evaluate(element => element === document.activeElement)).toBe(true)
+    await page.keyboard.press('Enter')
+    await page.getByRole('menu').waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByRole('menu').waitFor({ state: 'detached' })
+    await page.keyboard.press('Tab')
+    expect(await createButton.evaluate(element => element === document.activeElement)).toBe(true)
+    await page.keyboard.press('Tab')
+    expect(await menuButton.isVisible()).toBe(false)
+    expect(await createButton.isVisible()).toBe(false)
+    expect(tripwire.pageErrors).toEqual([])
+  })
+
   it.each(['session', 'workspace'] as const)('keeps %s action glyphs in 16px layout space with 24px buttons', async (kind) => {
     onTestFailed(() => saveFailureShot(page, `web-e2e-sidebar-${kind}-action-targets`))
     const row = kind === 'session'

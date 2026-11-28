@@ -508,7 +508,7 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
    * @returns the session row locator, already present.
    */
   async function seededSessionRow(target = page) {
-    const ungroupedRow = target.getByText('Ungrouped', { exact: true }).locator('..').locator('..')
+    const ungroupedRow = target.locator('[data-row-key^="workspace:"]').filter({ hasText: 'Ungrouped' })
     const ungroupedSection = ungroupedRow.locator('..')
     // Initial-current auto-expansion can race this gesture; converge on
     // expanded rather than assuming which update wins first.
@@ -728,7 +728,7 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
           await ui.getByRole('button', { name: 'View options' }).click()
           await ui.getByRole('menuitem', { name: layout, exact: true }).click()
           if (layout !== 'In one list') {
-            const header = ui.getByText('Ungrouped', { exact: true }).locator('..').locator('..')
+            const header = ui.locator('[data-row-key^="workspace:"]').filter({ hasText: 'Ungrouped' })
             await expect.poll(async () => {
               if (await header.getAttribute('aria-expanded') !== 'true') await ui.getByText('Ungrouped', { exact: true }).click()
               return header.getAttribute('aria-expanded')
@@ -851,7 +851,7 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
     })
     await expect.poll(() => sessionRow.count(), { timeout: 10_000 }).toBe(1)
     await expect.poll(() => sessionRow.getAttribute('aria-selected'), { timeout: 10_000 }).toBe('true')
-    const ungroupedSection = page.getByText('Ungrouped', { exact: true }).locator('..').locator('..').locator('..')
+    const ungroupedSection = page.locator('[data-row-key^="workspace:"]').filter({ hasText: 'Ungrouped' }).locator('..')
     await expect.poll(() => ungroupedSection.locator('[role="treeitem"]').count(), { timeout: 10_000 }).toBe(2)
     // Row menu: hover reveals the actions button; Archive session commits
     // without a confirmation dialog (non-destructive: log + accounting stay).

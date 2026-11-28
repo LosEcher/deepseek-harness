@@ -2097,7 +2097,7 @@ describe('WorkspaceBrowser', () => {
       insertWorkspaceBefore,
     })
     fireEvent.click(screen.getByText('beta'))
-    const source = screen.getByText('tail').closest('[role="treeitem"]') as HTMLElement
+    const source = screen.getByText('tail')
     let targetSection = screen.getByText('beta').closest('[role="treeitem"]')?.parentElement as HTMLElement
     while (targetSection.parentElement?.getAttribute('role') !== 'tree') {
       targetSection = targetSection.parentElement as HTMLElement
@@ -2119,7 +2119,7 @@ describe('WorkspaceBrowser', () => {
         workspace('beta', []),
       ])),
     })
-    const source = screen.getByText('beta').closest('[role="treeitem"]') as HTMLElement
+    const source = screen.getByText('beta')
     let firstSection = screen.getByText('alpha').closest('[role="treeitem"]')?.parentElement as HTMLElement
     while (firstSection.parentElement?.getAttribute('role') !== 'tree') {
       firstSection = firstSection.parentElement as HTMLElement
@@ -2144,7 +2144,7 @@ describe('WorkspaceBrowser', () => {
       ])),
       insertWorkspaceBefore,
     })
-    const source = screen.getByText('tail').closest('[role="treeitem"]') as HTMLElement
+    const source = screen.getByText('tail')
     let target = screen.getByText('beta').closest('[role="treeitem"]')?.parentElement as HTMLElement
     while (target.parentElement?.getAttribute('role') !== 'tree') {
       target = target.parentElement as HTMLElement
@@ -2751,7 +2751,7 @@ describe('Workspace tree grouping', () => {
       top: 0, bottom: 200, left: 0, right: 200, width: 200, height: 200,
       x: 0, y: 0, toJSON: () => ({}),
     })
-    const source = screen.getByText('outside').closest('[role="treeitem"]')!
+    const source = screen.getByText('outside')
     fireEvent.dragStart(source, { dataTransfer: dragData() })
     fireDrag(section('Child'), 'dragOver', 190)
     fireDrag(section('Child'), 'drop', 190)
@@ -2766,7 +2766,7 @@ describe('Workspace tree grouping', () => {
       top: 0, bottom: 200, left: 0, right: 200, width: 200, height: 200,
       x: 0, y: 0, toJSON: () => ({}),
     })
-    const source = screen.getByText('Projects').closest('[role="treeitem"]')!
+    const source = screen.getByText('Projects')
     fireEvent.dragStart(source, { dataTransfer: dragData() })
     fireDrag(section('outside'), 'drop', 10)
     fireEvent.dragEnd(source)
@@ -2777,7 +2777,7 @@ describe('Workspace tree grouping', () => {
     const outside = { ...workspace('outside', []), path: '/outside' }
     const other = workspace('other', [])
     const b = mount({ useWorkspaces: hook(workspaceState([root, team, child, other, outside])) })
-    const source = screen.getByText('Projects').closest('[role="treeitem"]')!
+    const source = screen.getByText('Projects')
     fireEvent.dragStart(source, { dataTransfer: dragData() })
     fireDrag(section('outside'), 'drop', 100)
     fireEvent.dragEnd(source)
@@ -2819,19 +2819,21 @@ describe('Workspace tree grouping', () => {
     const alpha = screen.getByText('alpha').closest('[role="treeitem"]') as HTMLElement
     const beta = screen.getByText('beta').closest('[role="treeitem"]') as HTMLElement
     const outside = screen.getByText('outside').closest('[role="treeitem"]') as HTMLElement
-    fireEvent.dragStart(alpha, { dataTransfer: dragData() })
+    const alphaTitle = within(alpha).getByText('alpha')
+    const betaTitle = within(beta).getByText('beta')
+    fireEvent.dragStart(alphaTitle, { dataTransfer: dragData() })
     fireDrag(beta.parentElement as HTMLElement, 'dragOver', 100)
     fireDrag(outside.parentElement as HTMLElement, 'dragOver', 100)
     fireDrag(outside.parentElement as HTMLElement, 'drop', 100)
-    fireEvent.dragEnd(alpha)
+    fireEvent.dragEnd(alphaTitle)
     expect(b.props.insertWorkspaceBefore).not.toHaveBeenCalled()
-    fireEvent.dragStart(beta, { dataTransfer: dragData() })
+    fireEvent.dragStart(betaTitle, { dataTransfer: dragData() })
     fireDrag(alpha.parentElement as HTMLElement, 'drop', 100)
-    fireEvent.dragEnd(beta)
+    fireEvent.dragEnd(betaTitle)
     expect(b.props.insertWorkspaceBefore).not.toHaveBeenCalled()
-    fireEvent.dragStart(alpha, { dataTransfer: dragData() })
+    fireEvent.dragStart(alphaTitle, { dataTransfer: dragData() })
     fireDrag(beta.parentElement as HTMLElement, 'drop', 100)
-    fireEvent.dragEnd(alpha)
+    fireEvent.dragEnd(alphaTitle)
     expect(b.props.insertWorkspaceBefore).toHaveBeenCalledOnce()
     expect(b.props.insertWorkspaceBefore).toHaveBeenCalledWith(wid('alpha'), wid('gamma'))
   })

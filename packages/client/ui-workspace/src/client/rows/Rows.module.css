@@ -115,6 +115,15 @@
   box-sizing: border-box;
 }
 
+.projectDragHandle {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: var(--dsh-sidebar-label-gap);
+  flex: 1;
+  min-width: 0;
+}
+
 .projectRow .rowActions {
   height: 20px;
 }
@@ -279,6 +288,7 @@
 
 @media (hover: hover) {
   .projectRow:hover .rowActions,
+  :global(html[data-input-modality='keyboard']) .projectRow:focus-within .rowActions,
   .searchResultRow:hover .rowActions {
     display: inline-flex;
   }

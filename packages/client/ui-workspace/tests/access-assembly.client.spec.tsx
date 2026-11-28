@@ -99,7 +99,7 @@ describe('Workspace header actions under the page access snapshot', () => {
       await deniedMenu.ready
       expect(deniedMenu.source.getSnapshot()).toEqual([])
       deniedMenu.dispose()
-      expect(header.getAttribute('draggable')).toBe('false')
+      expect(header.querySelector('[draggable]')?.getAttribute('draggable')).toBe('false')
 
       // The Workspace's own grant moves its actions; the global answer is never consulted for them.
       act(() => {
@@ -113,7 +113,7 @@ describe('Workspace header actions under the page access snapshot', () => {
       })
       expect(screen.getByRole('button', { name: '在“Project”中新建会话' })).toBeTruthy()
       expect(screen.getByRole('button', { name: '工作区“Project”的操作' })).toBeTruthy()
-      expect(screen.getByRole('treeitem').getAttribute('draggable')).toBe('true')
+      expect(header.querySelector('[draggable]')?.getAttribute('draggable')).toBe('true')
 
       const grantedMenu = runtime.ctx.contextMenus.resolve(target)
       await grantedMenu.ready

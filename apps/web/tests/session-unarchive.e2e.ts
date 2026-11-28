@@ -29,7 +29,7 @@ describe('web e2e: archived sessions are restored from the sidebar filter', () =
    */
   async function ungroupedSection(): Promise<Locator> {
     const header = page.getByText('Ungrouped', { exact: true })
-    const groupRow = header.locator('..').locator('..')
+    const groupRow = page.locator('[data-row-key^="workspace:"]').filter({ has: header })
     await expect.poll(async () => {
       if (await groupRow.count() === 0) return 'absent'
       if (await groupRow.getAttribute('aria-expanded') !== 'true') {
