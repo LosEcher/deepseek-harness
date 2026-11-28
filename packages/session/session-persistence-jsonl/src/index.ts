@@ -56,6 +56,7 @@ import {
   type JsonlPhysicalIdentity,
   type PreparedJsonlMigration,
 } from './generation.ts'
+import { ArtifactAbsenceCache } from './artifact-absence.ts'
 
 export type { JsonlCompression } from './format.ts'
 
@@ -89,6 +90,25 @@ export const JsonlCompressionSchema: z<JsonlCompression> = z.union([
 
 /** Default maximum listing filesystem operations in flight per backend. */
 const DEFAULT_LIST_CONCURRENCY = 3
+
+/**
+ * Internal absence-probe policy, not deployment configuration: a verdict is a
+ * hint whose whole purpose is to end, so the window has to be fixed by the
+ * implementation. An operator-settable deadline could be raised without limit
+ * and turn the hint into a permanent blind spot for an out-of-band artifact.
+ */
+const ARTIFACT_ABSENCE_TTL_MS = 5_000
+/**
+ * Internal memory bound, not deployment configuration: verdicts are keyed by
+ * absolute artifact path, so the bound is what keeps a root with many session
+ * ids from growing one entry per probed path.
+ */
+const ARTIFACT_ABSENCE_MAX_ENTRIES = 1_024
+/**
+ * Internal reporting cadence, not deployment configuration: high enough that a
+ * debug log line reflects a hot probe rather than narrating each one.
+ */
+const ARTIFACT_ABSENCE_REPORT_EVERY = 64
 
 /** Plugin config for the JSONL backend's root, physical encoding, and listing concurrency. */
 export interface Config {
@@ -326,6 +346,26 @@ class JsonlSessionPersistence extends SessionPersistence {
    * hot memo rather than narrating each lookup.
    */
   private static readonly COLD_LOG_MEMO_REPORT_EVERY = 64
+  /**
+   * Negative cache for the artifact paths `findLog` proves absent. A session
+   * lookup repeats the legacy flat-artifact probe in every project directory
+   * of the root, and that probe answers "absent" for essentially every
+   * directory, so the verdict is cached rather than re-established per lookup.
+   * Its deadline, its project-listing invalidation, and its entry bound are
+   * documented in `./artifact-absence.ts`.
+   */
+  private readonly absence = new ArtifactAbsenceCache({
+    ttlMs: ARTIFACT_ABSENCE_TTL_MS,
+    maxEntries: ARTIFACT_ABSENCE_MAX_ENTRIES,
+    reportEvery: ARTIFACT_ABSENCE_REPORT_EVERY,
+    now: () => performance.now(),
+    report: (stats) => {
+      this.ctx.logger.debug(
+        `session-persistence-jsonl: artifact absence probes=${stats.probes} hits=${stats.hits} `
+        + `misses=${stats.misses} evictions=${stats.evictions} entries=${stats.entries}`,
+      )
+    },
+  })
 
   constructor(ctx: Context, public config: Config, private readonly tracker: JsonlBackendTracker) {
     super(ctx)
@@ -1612,7 +1652,14 @@ class JsonlSessionPersistence extends SessionPersistence {
   /** Find the unique authoritative generation for an id across project directories. */
   private async findLog(id: SessionId, signal?: AbortSignal): Promise<ResolvedJsonlGeneration | undefined> {
     const matches: ResolvedJsonlGeneration[] = []
-    for (const project of await this.listProjectDirs(signal)) {
+    const projects = await this.listProjectDirs(signal)
+    // The project listing this lookup just read is the free staleness witness
+    // for cached absences: a project directory added or removed below the root
+    // drops every verdict, so a converted or relocated store is never served
+    // from a hint recorded against the previous layout. A change inside one
+    // existing project directory is bounded by the verdict's deadline instead.
+    this.absence.observeProjectDirectories(projects)
+    for (const project of projects) {
       signal?.throwIfAborted()
       await this.rejectLegacyFlatArtifact(project, id, signal)
       signal?.throwIfAborted()
@@ -1752,9 +1799,11 @@ class JsonlSessionPersistence extends SessionPersistence {
     const encoded = encodeSegment(id)
     for (const compression of ['zstd', 'none'] as const) {
       const path = join(project, encoded + logSuffix(compression))
+      if (this.absence.knownAbsent(path)) continue
       const artifactExists = await this.exists(path)
       signal?.throwIfAborted()
       if (artifactExists) throw this.legacyLayout(path)
+      this.absence.recordAbsent(path)
     }
   }
 

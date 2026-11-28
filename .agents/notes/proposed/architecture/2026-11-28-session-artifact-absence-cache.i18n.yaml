@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-11-28-session-artifact-absence-cache.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-11-28-session-artifact-absence-cache.md
+/agent-note-cache-absent-session-artifact-probes-between-lookups:
+  en: 01e62b169ee2bc84
+  zh: 65d961552eceb50f
+/agent-note-cache-absent-session-artifact-probes-between-lookups/problem:
+  en: 5a7c8ad9b1419efc
+  zh: db1c3cc22ebe3b45
+/agent-note-cache-absent-session-artifact-probes-between-lookups/proposal:
+  en: 1e5510005643bcdb
+  zh: f3bc3d4eda556b39
+/agent-note-cache-absent-session-artifact-probes-between-lookups/verification:
+  en: 8ee542c2c8cada20
+  zh: 491ba536af219d88
+/agent-note-cache-absent-session-artifact-probes-between-lookups/alternatives-considered:
+  en: 4bc1c46698cab006
+  zh: acf4a7ba4d79d731
+/agent-note-cache-absent-session-artifact-probes-between-lookups/acceptance-criteria:
+  en: 46f0cd44c2e17f5b
+  zh: 252ad31c4dba5bb2
+/agent-note-cache-absent-session-artifact-probes-between-lookups/risks:
+  en: 350dc74f74b65f40
+  zh: e5ecfe06e8d8c208

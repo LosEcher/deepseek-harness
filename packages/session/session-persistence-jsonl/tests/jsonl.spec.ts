@@ -11,8 +11,8 @@ import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import {
   assertNoRetiredHeaderFields, encodeSegment, eventLines, generationLogFilename, generationLogPath,
-  logPath, parseGenerationLogFilename, projectDir, projectKey, scanLog, sessionDir, SessionLogScanner,
-  toHeaderLine,
+  logPath, logSuffix, parseGenerationLogFilename, projectDir, projectKey, scanLog, sessionDir,
+  SessionLogScanner, toHeaderLine,
 } from '../src/format.ts'
 import {
   runPersistenceContract, meta, oneTurnLog, releasedV1OneTurnLog,
@@ -57,6 +57,12 @@ const readTally = vi.hoisted(() => ({
   enabled: false,
 }))
 
+/** Every `open` call per path while enabled: the probe count a cache has to lower. */
+const openTally = vi.hoisted(() => ({
+  byPath: new Map<string, number>(),
+  enabled: false,
+}))
+
 const readFailure = vi.hoisted(() => ({
   path: undefined as string | undefined,
   error: undefined as Error | undefined,
@@ -88,6 +94,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   }
   return {
     ...actual,
+    open: async (...args: Parameters<typeof actual.open>) => {
+      if (openTally.enabled) {
+        const path = String(args[0])
+        openTally.byPath.set(path, (openTally.byPath.get(path) ?? 0) + 1)
+      }
+      return actual.open(...args)
+    },
     stat: (async (...args: Parameters<typeof actual.stat>) => {
       if (listingProbe.active) return probeListingRead(String(args[0]), () => actual.stat(...args))
       if (String(args[0]) === statFailure.path && statFailure.error !== undefined) throw statFailure.error
@@ -312,6 +325,8 @@ afterEach(async () => {
   statRace.mode = 'settle'
   readTally.bySuffix.clear()
   readTally.enabled = false
+  openTally.byPath.clear()
+  openTally.enabled = false
   const pausedReadDone = pausedRead.active ? pausedRead.done : undefined
   readFailure.path = undefined
   readFailure.error = undefined
@@ -2974,5 +2989,72 @@ describe('JsonlSessionPersistence: cold-log memo counters', () => {
     // displace; probe 64's own insert has not run when the line is read.
     expect(debug.mock.calls[0]?.[0])
       .toMatch(/cold-log memo probes=64 hits=0 misses=64 evictions=61 entries=2$/)
+  })
+})
+
+describe('JsonlSessionPersistence: artifact absence probes', () => {
+  let absenceRoot: string
+  let absenceCtx: Context
+  const cwds = ['/absence-a', '/absence-b', '/absence-c', '/absence-d'] as const
+
+  beforeEach(async () => {
+    absenceRoot = await mkdtemp(join(tmpdir(), 'dsh-jsonl-absence-'))
+    absenceCtx = new Context()
+    await absenceCtx.plugin(JsonlSessionPersistence, { root: absenceRoot, compression: 'none' })
+    for (const cwd of cwds) await mkdir(projectDir(absenceRoot, cwd), { recursive: true })
+  })
+
+  afterEach(async () => {
+    openTally.enabled = false
+    openTally.byPath.clear()
+    await absenceCtx.fiber.dispose()
+    await rm(absenceRoot, { recursive: true, force: true })
+  })
+
+  /** One flat-artifact spelling a project directory can hold for `id`. */
+  function legacyFlatPath(id: string, cwd: string, compression: 'none' | 'zstd'): string {
+    return join(projectDir(absenceRoot, cwd), encodeSegment(SessionId(id)) + logSuffix(compression))
+  }
+
+  /** Flat-artifact `open` probes one lookup paid across every project directory. */
+  function legacyProbeCount(id: string): number {
+    return cwds.reduce((total, cwd) => total
+      + (openTally.byPath.get(legacyFlatPath(id, cwd, 'none')) ?? 0)
+      + (openTally.byPath.get(legacyFlatPath(id, cwd, 'zstd')) ?? 0), 0)
+  }
+
+  it('pays for a ghost flat artifact in one round instead of every lookup', async () => {
+    const id = 'absence-ghost'
+    openTally.enabled = true
+    for (let round = 0; round < 10; round += 1) {
+      expect(await absenceCtx.sessionPersistence.stat(SessionId(id))).toBeUndefined()
+    }
+    // Ten lookups cost the 8 probes of the first round, not 80: a lookup of an
+    // unknown id probes both flat-artifact spellings in all four project
+    // directories, and only the first round pays for them.
+    expect(legacyProbeCount(id)).toBe(cwds.length * 2)
+  })
+
+  it('sees a flat artifact created while a verdict is live once the listing moves', async () => {
+    const id = 'absence-late-flat-listing'
+    const zstdPath = legacyFlatPath(id, cwds[2], 'zstd')
+    expect(await absenceCtx.sessionPersistence.stat(SessionId(id))).toBeUndefined()
+
+    await writeFile(zstdPath, '')
+    // Inside the deadline the recorded absence still answers for the path, so
+    // the refusal the artifact owes the caller is deferred, not lost.
+    expect(await absenceCtx.sessionPersistence.stat(SessionId(id))).toBeUndefined()
+
+    await mkdir(projectDir(absenceRoot, '/absence-e'), { recursive: true })
+    await expect(absenceCtx.sessionPersistence.stat(SessionId(id))).rejects.toThrow(/unsupported flat-file layout/)
+  })
+
+  it('reports probe counters at the debug level without narrating each probe', async () => {
+    const debug = vi.spyOn(absenceCtx.logger, 'debug').mockImplementation(() => {})
+    for (let index = 0; index < 8; index += 1) {
+      await absenceCtx.sessionPersistence.stat(SessionId(`absence-report-${index}`))
+    }
+    expect(debug).toHaveBeenCalledTimes(1)
+    expect(debug.mock.calls[0]?.[0]).toMatch(/artifact absence probes=64 hits=0 misses=64/)
   })
 })
