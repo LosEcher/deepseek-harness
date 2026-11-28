@@ -323,6 +323,16 @@ async write(session: Session): Promise<void>
  * @returns the projection cut at the log end.
  */
 coldSnapshot( meta: SessionHeader, inheritedEventCount: SessionLogOffset, events: readonly SessionEvent[], ): ProjectionSnapshot
+
+/**
+ * Snapshot the process-lifetime counters. Safe to call at any time and from
+ * any plugin: the return value is a copy, so a caller's bookkeeping can
+ * never mutate the cache's own accounting. Pair it with CPU evidence to tell
+ * a cache that never hit (`hydrateMisses` dominates) from one that hit and
+ * still walked the log (`replayedEvents` per hit).
+ * @returns the current counter values.
+ */
+stats(): ProjectionCacheStats
 ```
 
 Types: [Session](session.zh.md) · [SessionEvent](session.zh.md) · [SessionHeader](persistence.zh.md) · [SessionLogOffset](session.zh.md)
