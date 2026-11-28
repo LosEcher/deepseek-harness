@@ -3180,6 +3180,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'meta', description: 'the stored session header (identity witness).' }, { name: 'inheritedEventCount', description: 'exact inherited prefix length for projection initialization and identity.' }, { name: 'events', description: 'the session\'s complete log, in seq order.' }],
         returns: 'the projection cut at the log end.',
       },
+      {
+        signature: 'stats(): ProjectionCacheStats',
+        description: 'Snapshot the process-lifetime counters. Safe to call at any time and from any plugin: the return value is a copy, so a caller\'s bookkeeping can never mutate the cache\'s own accounting. Pair it with CPU evidence to tell a cache that never hit (`hydrateMisses` dominates) from one that hit and still walked the log (`replayedEvents` per hit).',
+        parameters: [],
+        returns: 'the current counter values.',
+      },
     ],
   },
   {
@@ -8199,6 +8205,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProfileReconciliation',
     declaration: 'export interface ProfileReconciliation {\n    warnings: string[];\n    pending: PendingModule[];\n    restartReason?: \'module-comparison\' | \'package-moved\';\n}',
+  },
+  {
+    name: 'ProjectionCacheStats',
+    declaration: 'export interface ProjectionCacheStats {\n    hydrateCalls: number;\n    hydrateHits: number;\n    hydrateMisses: number;\n    hydrateRetries: number;\n    replayedEvents: number;\n    listingReads: number;\n    listingHits: number;\n    coldReads: number;\n    coldReadHits: number;\n    writes: number;\n    writeFailures: number;\n}',
   },
   {
     name: 'ProjectionChangeListener',
