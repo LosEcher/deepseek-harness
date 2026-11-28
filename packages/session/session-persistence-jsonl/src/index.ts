@@ -378,6 +378,20 @@ export class JsonlSessionPersistence extends SessionPersistence {
   private listedHeaders = new Map<string, ListedHeader>()
   /** One joinable decode/migration operation per selected historical Session file revision. */
   private readonly migrationPreparations = new Map<SessionId, MigrationPreparation>()
+  /**
+   * Counters describing how the handoff memo behaved: `probes` lookups,
+   * `hits` served by a revision-matching parse, `misses` with no live entry
+   * (including one a local mutation dropped, which the next lookup can only
+   * see as a miss), and `evictions` discarded by the entry bound. The reported
+   * `entries` is the memo's current size. Numbers only, so observing the memo
+   * never allocates per session.
+   */
+  private readonly coldLogMemoStats = { probes: 0, hits: 0, misses: 0, evictions: 0 }
+  /**
+   * Memo probes between two debug lines. High enough that a line reflects a
+   * hot memo rather than narrating each lookup.
+   */
+  private static readonly COLD_LOG_MEMO_REPORT_EVERY = 64
 
   /**
    * @param ctx - context used for scoped diagnostics and filesystem reads.
@@ -721,7 +735,9 @@ export class JsonlSessionPersistence extends SessionPersistence {
     }
     const probe = fileRevision(await stat(selected.sourcePath, { bigint: true }))
     const memoized = this.coldLogMemo.get(id)
-    if (memoized?.status === 'current' && memoized.revision === probe) {
+    const reused = memoized !== undefined && memoized.status === 'current' && memoized.revision === probe
+    this.noteMemoLookup(reused)
+    if (reused) {
       this.coldLogMemo.delete(id)
       this.coldLogMemo.set(id, memoized)
       return memoized
@@ -745,7 +761,9 @@ export class JsonlSessionPersistence extends SessionPersistence {
   ): Promise<PreparedStoredLog> {
     signal.throwIfAborted()
     const memoized = this.coldLogMemo.get(id)
-    if (memoized?.status === 'prepared' && memoized.revision === sourceRevision) {
+    const reused = memoized !== undefined && memoized.status === 'prepared' && memoized.revision === sourceRevision
+    this.noteMemoLookup(reused)
+    if (reused) {
       try {
         await memoized.validateRelatedSources()
       } catch (error: unknown) {
@@ -983,7 +1001,27 @@ export class JsonlSessionPersistence extends SessionPersistence {
     for (const oldest of this.coldLogMemo.keys()) {
       if (this.coldLogMemo.size <= COLD_LOG_MEMO_MAX_ENTRIES) break
       this.coldLogMemo.delete(oldest)
+      this.coldLogMemoStats.evictions += 1
     }
+  }
+
+  /**
+   * Count one memo lookup and report the counters at each probe milestone.
+   * @param hit - whether a revision-matching parse was handed to the caller.
+   */
+  private noteMemoLookup(hit: boolean): void {
+    this.coldLogMemoStats.probes += 1
+    if (hit) this.coldLogMemoStats.hits += 1
+    else this.coldLogMemoStats.misses += 1
+    const stats = this.coldLogMemoStats
+    if (stats.probes % JsonlSessionPersistence.COLD_LOG_MEMO_REPORT_EVERY !== 0) return
+    // Read at the milestone probe's entry, so `evictions` and `entries` count
+    // the work up to the previous probe; one probe of lag never changes what
+    // the line says about a thrashing memo.
+    this.ctx.logger.debug(
+      `${this.name}: cold-log memo probes=${stats.probes} hits=${stats.hits} `
+      + `misses=${stats.misses} evictions=${stats.evictions} entries=${this.coldLogMemo.size}`,
+    )
   }
 
   /**
