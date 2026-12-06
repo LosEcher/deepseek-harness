@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.3/llm-stream-visibility-exports/guide.md
+/:
+  en: fa1bae14104e2602
+  zh: 01fdf40ab1aa6eea
+/deepseek-ai-dsh-llm-drops-five-stream-visibility-exports:
+  en: c3fd9f8e5effb1a3
+  zh: b4fba385196def19
+/deepseek-ai-dsh-llm-drops-five-stream-visibility-exports/change:
+  en: 4f0e96675e070565
+  zh: 209f805d351ac372
+/deepseek-ai-dsh-llm-drops-five-stream-visibility-exports/migration:
+  en: c0a0ba87d7464abb
+  zh: d1b22b2e5ba7e0a0
