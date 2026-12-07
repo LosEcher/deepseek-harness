@@ -1,0 +1,71 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "../../..",
+    "outDir": "lib/types-tests",
+    "tsBuildInfoFile": "lib/types-tests.tsbuildinfo",
+    "emitDeclarationOnly": true
+  },
+  "include": [
+    "src",
+    "tests",
+    "../../core/agent-loop/tests/mock-adapter.ts"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../typert/protocol"
+    },
+    {
+      "path": "../../llm/llm"
+    },
+    {
+      "path": "../../core/agent"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../core/session-store"
+    },
+    {
+      "path": "../../boot/plugin-manager"
+    },
+    {
+      "path": "../../boot/app-boot"
+    },
+    {
+      "path": "../../util/package-manifest"
+    },
+    {
+      "path": "../../util/official-bundles"
+    },
+    {
+      "path": "../../util/values"
+    },
+    {
+      "path": "../../api/remote-access/tsconfig.host.json"
+    },
+    {
+      "path": "../../skill/skill"
+    },
+    {
+      "path": "../../interaction/action-cards"
+    },
+    {
+      "path": "../../core/agent-loop"
+    },
+    {
+      "path": "../../test-support/agent-loop-testkit"
+    },
+    {
+      "path": "../../skill/tool-skill"
+    },
+    {
+      "path": "../../test-support/tool-testkit"
+    }
+  ]
+}

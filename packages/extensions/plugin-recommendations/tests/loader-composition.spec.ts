@@ -85,7 +85,7 @@ async function bootProfile(connector?: string) {
   const ctx = await boot('test', join(dir, 'cordis.yml'), readProfilePatches('test', profile), (ctx) => {
     owner = ctx
     ctx.provide('profileContext', profile)
-    ctx.provide('appReady', { onReady: (listener) => { listener(); return () => {} } })
+    ctx.provide('appReady', { onReady: (listener: () => void) => { listener(); return () => {} } })
     Object.assign(ctx.loader.builtins, {
       sessions: Sessions, sessionData: PersistedSessionDataService, projections: Projections, llm: Llm, prompt: SystemPrompt, tools: Tools,
       executor: NativeToolRegistry, skills: Skills, agents: Agents, loop: AgentLoop, access: Access, manager: PluginManager,
